@@ -183,9 +183,10 @@ extend<K: Hash, V> Map<K, V> {
         mut Map<K, V> map = new Map<K, V>();
         (borrow map.entries).reserve(copy capacity);
         (borrow map.hashes).reserve(copy capacity);
+        // The smallest power of two from 8 on that is at least twice `capacity`.
         mut int wanted = 8;
-        while wanted < capacity * 2 {
-            wanted = wanted * 2;
+        while wanted / 2 < capacity {
+            wanted = hkl_size_mul(copy wanted, 2);
         }
         (borrow map).refill(copy wanted);
         return map;

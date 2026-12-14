@@ -6,8 +6,10 @@
 // error output) is the one of this program, goes nowhere, or is a pipe to this
 // program, written through a `Writer` and read through a `Reader` of `std::io`.
 
+import std::env;
 import std::io;
 import std::list;
+import std::map;
 import std::string;
 
 private extern "C" {
@@ -36,12 +38,13 @@ private extern "C" {
     int32 posix_pipe(copy ptr<int32> ends) as "pipe";
     int32 posix_dup2(copy int32 from, copy int32 to) as "dup2";
     int32 posix_close(copy int32 file) as "close";
-    int32 posix_execvp(copy ptr<uint8> program, copy ptr<ptr<uint8>> arguments) as "execvp";
+    // `execv` gives the program the environment of this one, `execve` the one passed.
+    int32 posix_execv(copy ptr<uint8> path, copy ptr<ptr<uint8>> arguments) as "execv";
+    int32 posix_execve(copy ptr<uint8> path, copy ptr<ptr<uint8>> arguments, copy ptr<ptr<uint8>> environment) as "execve";
     void posix_exit_now(copy int32 code) as "_exit";
     int32 posix_waitpid(copy int32 process, copy ptr<int32> status, copy int32 options) as "waitpid";
     int32 posix_kill(copy int32 process, copy int32 signal) as "kill";
     int32 posix_chdir(copy ptr<uint8> directory) as "chdir";
-    int32 posix_setenv(copy ptr<uint8> name, copy ptr<uint8> value, copy int32 replace) as "setenv";
     int32 posix_open(copy ptr<uint8> path, copy int32 flags, ...) as "open";
     int32 posix_fcntl(copy int32 file, copy int32 command, ...) as "fcntl";
     int posix_read(copy int32 file, copy ptr<uint8> into, copy uint64 count) as "read";
@@ -63,7 +66,7 @@ public int run(ref str command) {
     // What this program wrote so far comes before what the command writes.
     hkl_flush();
     int32 result = unsafe { system(copy line); };
-    hkl_c_string_free(copy line);
+    unsafe { hkl_c_string_free(copy line); }
     int status = result as int;
     // Windows answers with the exit code itself. Elsewhere the answer holds it in
     // its second byte, and in the first the signal that ended the command, if one
@@ -91,7 +94,7 @@ private ptr<uint8> process_at(copy ptr<uint8> data, copy int offset) {
 
 // `size` bytes that are all zero, to be given back with `hkl_mem_free`.
 private ptr<uint8> zeroed(copy int size) {
-    ptr<uint8> block = hkl_mem_alloc(copy size);
+    ptr<uint8> block = unsafe { hkl_mem_alloc(copy size); };
     for (int i in 0..size) {
         unsafe {
             block[i] = 0;
@@ -262,7 +265,7 @@ extend ProcessInput with Drop {
     }
 }
 
-extend ProcessInput with Send {
+unsafe extend ProcessInput with Send {
 }
 
 extend ProcessOutput with Reader {
@@ -310,7 +313,7 @@ extend ProcessOutput with Drop {
     }
 }
 
-extend ProcessOutput with Send {
+unsafe extend ProcessOutput with Send {
 }
 
 // ----- a program that is started -----
@@ -534,7 +537,7 @@ extend Process with Drop {
     }
 }
 
-extend Process with Send {
+unsafe extend Process with Send {
 }
 
 // What a program left behind: its exit code and everything it wrote to its output.
@@ -615,7 +618,7 @@ private ptr<uint8> environment_windows(ref Command command) {
             mut ptr<uint8> at = copy mine;
             while unsafe { at[0] != 0; } {
                 int length = unsafe { process_text_length(copy at) as int; };
-                str entry = str_from(copy at, copy length);
+                str entry = unsafe { str_from(copy at, copy length); };
                 // The name ends at the first `=` that is not the very first byte.
                 mut int equals = 1;
                 while equals < length && (ref entry).byte(copy equals) != '=' {
@@ -645,7 +648,7 @@ private ptr<uint8> environment_windows(ref Command command) {
         }
         (borrow block).push_byte(0);
         int size = (ref block).len();
-        ptr<uint8> copied = hkl_mem_alloc(size + 1);
+        ptr<uint8> copied = unsafe { hkl_mem_alloc(size + 1); };
         unsafe {
             process_copy(copy copied, str_start(ref block), size as uint64);
             copied[size] = 0;
@@ -743,7 +746,7 @@ private Process! start_windows(ref Command command) {
         Ends input = switch by ends_windows(copy command.input, copy rights, 4294967286, true) {
             ok made => made,
             error why => {
-                hkl_mem_free(copy rights);
+                unsafe { hkl_mem_free(copy rights); }
                 return why;
             }
         };
@@ -751,7 +754,7 @@ private Process! start_windows(ref Command command) {
             ok made => made,
             error why => {
                 close_ends(ref input, true);
-                hkl_mem_free(copy rights);
+                unsafe { hkl_mem_free(copy rights); }
                 return why;
             }
         };
@@ -760,7 +763,7 @@ private Process! start_windows(ref Command command) {
             error why => {
                 close_ends(ref input, true);
                 close_ends(ref output, true);
-                hkl_mem_free(copy rights);
+                unsafe { hkl_mem_free(copy rights); }
                 return why;
             }
         };
@@ -791,16 +794,16 @@ private Process! start_windows(ref Command command) {
         }
         int process = get64(copy made, 0);
         int thread = get64(copy made, 8);
-        hkl_c_string_free(copy c_line);
+        unsafe { hkl_c_string_free(copy c_line); }
         if (c_directory as int) != 0 {
-            hkl_c_string_free(copy c_directory);
+            unsafe { hkl_c_string_free(copy c_directory); }
         }
         if (environment as int) != 0 {
-            hkl_mem_free(copy environment);
+            unsafe { hkl_mem_free(copy environment); }
         }
-        hkl_mem_free(copy start);
-        hkl_mem_free(copy made);
-        hkl_mem_free(copy rights);
+        unsafe { hkl_mem_free(copy start); }
+        unsafe { hkl_mem_free(copy made); }
+        unsafe { hkl_mem_free(copy rights); }
         if worked == 0 {
             close_ends(ref input, true);
             close_ends(ref output, true);
@@ -875,6 +878,109 @@ private void close_files(ref Files files, copy bool also_mine) {
     }
 }
 
+// Texts as C takes a list of them: a pointer to each text, which ends with a zero
+// byte, and a null pointer after the last. To be given back with `free_c_texts`.
+private ptr<ptr<uint8>> c_texts(ref List<String> texts) {
+    int count = (ref texts).len();
+    ptr<ptr<uint8>> list = unsafe { hkl_mem_alloc((count + 1) * 8); } as ptr<ptr<uint8>>;
+    for (int i in 0..count) {
+        ptr<uint8> text = hkl_c_string(ref texts[i]);
+        unsafe {
+            list[i] = copy text;
+        }
+    }
+    unsafe {
+        list[count] = 0 as ptr<uint8>;
+    }
+    return list;
+}
+
+private void free_c_texts(copy ptr<ptr<uint8>> list) {
+    mut int i = 0;
+    while unsafe { (list[i] as int) != 0; } {
+        unsafe { hkl_c_string_free(copy list[i]); }
+        i += 1;
+    }
+    unsafe { hkl_mem_free(list as ptr<uint8>); }
+}
+
+// Whether `setenv` takes a text as the name of a variable: not empty, and without `=`
+// and without a zero byte.
+private bool variable_name(ref str name) {
+    if (ref name).len() == 0 {
+        return false;
+    }
+    for (int i in 0..(ref name).len()) {
+        uint8 b = (ref name).byte(copy i);
+        if b == '=' || b == 0 {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The environment the program starts with, each variable as `name=value`: that of
+// this program, with the variables of the command put in. Of two with the same name
+// the later counts; a name that cannot be one is left out.
+private List<String> environment_posix(ref Command command) {
+    mut Map<String, String> all = env_vars();
+    for (int i in 0..(ref command.names).len()) {
+        if variable_name(ref command.names[i]) {
+            (borrow all).insert(new String(ref command.names[i]), new String(ref command.values[i]));
+        }
+    }
+    mut List<String> entries = new List<String>();
+    for (int i in 0..(ref all).len()) {
+        ref String name = (ref all).key_at(copy i);
+        ref String value = (ref all).value_at(copy i);
+        (borrow entries).push(format "{name}={value}");
+    }
+    return entries;
+}
+
+// Where the program is, in the order it is tried, the way `execvp` looks for it: its
+// name as it is if that has a `/` in it, else the name in each directory of `PATH`,
+// the one the program gets. An empty part of `PATH` is the current directory. An
+// empty name is nowhere.
+private List<String> places_posix(ref Command command) {
+    mut List<String> places = new List<String>();
+    str program = (ref command.program).as_str();
+    if (ref program).len() == 0 {
+        return places;
+    }
+    for (int i in 0..(ref program).len()) {
+        if (ref program).byte(copy i) == '/' {
+            (borrow places).push(new String(ref program));
+            return places;
+        }
+    }
+    mut String search = new String("/usr/bin:/bin");
+    switch by env_var("PATH") {
+        some found => { search = move found; }
+        none => {}
+    }
+    for (int i in 0..(ref command.names).len()) {
+        if (ref command.names[i]).equals("PATH") {
+            search = new String(ref command.values[i]);
+        }
+    }
+    str all = (ref search).as_str();
+    int length = (ref all).len();
+    mut int from = 0;
+    for (int i in 0..length + 1) {
+        if i == length || (ref all).byte(copy i) == ':' {
+            if i == from {
+                (borrow places).push(new String(ref program));
+            } else {
+                str directory = all[from..i];
+                (borrow places).push(format "{directory}/{program}");
+            }
+            from = i + 1;
+        }
+    }
+    return places;
+}
+
 private Process! start_posix(ref Command command) {
     if !on_windows() {
         // Writing to a program that has ended must fail, not end this program.
@@ -912,11 +1018,15 @@ private Process! start_posix(ref Command command) {
             posix_fcntl(copy report[1], 2, 1);
         }
 
-        // Everything the new process needs is made before it exists: it shares nothing
-        // with this one afterwards and must not ask for memory.
+        // Everything the new process needs is made before it exists: the arguments, the
+        // whole environment if the command changes it, and the places to try for the
+        // program. In a program with tasks the new process may only call what is safe at
+        // any moment (`dup2`, `close`, `signal`, `chdir`, `execv`, `execve`, `write`,
+        // `_exit`): it must not ask for memory or change the environment, as `setenv`
+        // and `execvp` may.
         int count = (ref command.arguments).len();
         ptr<uint8> c_program = hkl_c_string(ref command.program);
-        ptr<ptr<uint8>> c_arguments = hkl_mem_alloc((count + 2) * 8) as ptr<ptr<uint8>>;
+        ptr<ptr<uint8>> c_arguments = unsafe { hkl_mem_alloc((count + 2) * 8); } as ptr<ptr<uint8>>;
         unsafe {
             c_arguments[0] = copy c_program;
             for (int i in 0..count) {
@@ -928,15 +1038,12 @@ private Process! start_posix(ref Command command) {
         if (ref command.directory).len() > 0 {
             c_directory = hkl_c_string(ref command.directory);
         }
-        int variables = (ref command.names).len();
-        ptr<ptr<uint8>> c_names = hkl_mem_alloc((variables + 1) * 8) as ptr<ptr<uint8>>;
-        ptr<ptr<uint8>> c_values = hkl_mem_alloc((variables + 1) * 8) as ptr<ptr<uint8>>;
-        for (int i in 0..variables) {
-            unsafe {
-                c_names[i] = hkl_c_string(ref command.names[i]);
-                c_values[i] = hkl_c_string(ref command.values[i]);
-            }
+        // Without variables of its own the program gets the environment as it is.
+        mut ptr<ptr<uint8>> c_environment = 0 as ptr<ptr<uint8>>;
+        if (ref command.names).len() > 0 {
+            c_environment = c_texts(ref environment_posix(ref command));
         }
+        ptr<ptr<uint8>> c_places = c_texts(ref places_posix(ref command));
 
         int32 process = unsafe { posix_fork(); };
         if process == 0 {
@@ -963,24 +1070,43 @@ private Process! start_posix(ref Command command) {
                 posix_close(copy report[0]);
                 // The program pays attention to the signal again, as any program does.
                 posix_signal(13, 0 as ptr<uint8>);
-                mut int32 failed = 0;
+                // 2: nothing there, 13: not allowed, 20: a part of the path is no
+                // directory. As `execvp` does, a place that has nothing that can be run
+                // is passed over; if none had the program and one did not allow it,
+                // that is the error.
+                mut int code = 2;
+                mut bool started = true;
                 if (c_directory as int) != 0 {
-                    failed = posix_chdir(copy c_directory);
+                    if posix_chdir(copy c_directory) != 0 {
+                        code = posix_errno();
+                        started = false;
+                    }
                 }
-                for (int i in 0..variables) {
-                    posix_setenv(copy c_names[i], copy c_values[i], 1);
+                if started {
+                    mut bool denied = false;
+                    mut bool stopped = false;
+                    mut int i = 0;
+                    while !stopped && (c_places[i] as int) != 0 {
+                        if (c_environment as int) == 0 {
+                            posix_execv(copy c_places[i], copy c_arguments);
+                        } else {
+                            posix_execve(copy c_places[i], copy c_arguments, copy c_environment);
+                        }
+                        // Still here: this place has no program that can be run.
+                        code = posix_errno();
+                        if code == 13 {
+                            denied = true;
+                        } else if code != 2 && code != 20 {
+                            stopped = true;
+                        }
+                        i += 1;
+                    }
+                    if !stopped && denied {
+                        code = 13;
+                    }
                 }
-                if failed == 0 {
-                    posix_execvp(copy c_program, copy c_arguments);
-                }
-                // Still here: there is no such program, or no such directory.
-                mut int32 code = 2;
-                if on_macos() {
-                    code = copy process_errno_macos()[0];
-                } else {
-                    code = copy process_errno_linux()[0];
-                }
-                posix_write(copy report[1], (borrow code) as ptr<uint8>, 4);
+                mut int32 sent = code as int32;
+                posix_write(copy report[1], (borrow sent) as ptr<uint8>, 4);
                 posix_exit_now(127);
             }
         }
@@ -991,17 +1117,15 @@ private Process! start_posix(ref Command command) {
             for (int i in 0..count) {
                 hkl_c_string_free(copy c_arguments[i + 1]);
             }
-            for (int i in 0..variables) {
-                hkl_c_string_free(copy c_names[i]);
-                hkl_c_string_free(copy c_values[i]);
-            }
         }
-        hkl_c_string_free(copy c_program);
-        hkl_mem_free(c_arguments as ptr<uint8>);
-        hkl_mem_free(c_names as ptr<uint8>);
-        hkl_mem_free(c_values as ptr<uint8>);
+        unsafe { hkl_c_string_free(copy c_program); }
+        unsafe { hkl_mem_free(c_arguments as ptr<uint8>); }
+        if (c_environment as int) != 0 {
+            free_c_texts(copy c_environment);
+        }
+        free_c_texts(copy c_places);
         if (c_directory as int) != 0 {
-            hkl_c_string_free(copy c_directory);
+            unsafe { hkl_c_string_free(copy c_directory); }
         }
         unsafe {
             posix_close(copy report[1]);

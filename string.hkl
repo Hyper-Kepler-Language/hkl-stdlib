@@ -122,7 +122,7 @@ extend String {
         }
         (uint32, int) found = utf8_step((ref self).as_str(), copy start);
         (borrow self.bytes).truncate(copy start);
-        return found.0 as char;
+        return char_or_replacement(copy found.0);
     }
 
     // The bytes of the text.
@@ -262,6 +262,12 @@ public bool is_utf8(ref uint8[] bytes) {
         }
     }
     return (copy code, copy next);
+}
+
+// The character with the number `code`, or U+FFFD where `code` is no character, as
+// for bytes that are not UTF-8.
+char char_or_replacement(copy uint32 code) {
+    return (code as char?).or('\u{FFFD}');
 }
 
 extend String with Equal {
@@ -513,7 +519,7 @@ private void show_fraction(borrow String out, copy float value, ref Form form) {
     } else {
         length = hkl_float_text(copy value, copy room, 1400);
     }
-    str written = str_from(copy room, copy length);
+    str written = unsafe { str_from(copy room, copy length); };
     bool negative = length > 0 && (ref written).byte(0) == '-';
     str size = if negative { written[1..length]; } else { written; };
     int start = (ref out).len();

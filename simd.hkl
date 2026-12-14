@@ -34,7 +34,7 @@ public const int slice_lanes = 8;
 // The `lanes` elements of `items` from `at` on, as one vector. Stops the program if
 // they are not all there.
 public Vector<T, lanes> load<T, const int lanes>(ref T[] items, copy int at) {
-    if at < 0 || at + lanes > (ref items).len() {
+    if at < 0 || at > (ref items).len() - lanes {
         panic("load: the lanes are not all in the slice");
     }
     ptr<Vector<T, lanes>> place = ((ref items[at]) as ptr<T>) as ptr<Vector<T, lanes>>;
@@ -44,7 +44,7 @@ public Vector<T, lanes> load<T, const int lanes>(ref T[] items, copy int at) {
 // Puts the lanes of `value` into the elements of `items` from `at` on. Stops the
 // program if they are not all there.
 public void store<T, const int lanes>(borrow T[] items, copy int at, copy Vector<T, lanes> value) {
-    if at < 0 || at + lanes > (ref items).len() {
+    if at < 0 || at > (ref items).len() - lanes {
         panic("store: the lanes are not all in the slice");
     }
     ptr<Vector<T, lanes>> place = ((ref items[at]) as ptr<T>) as ptr<Vector<T, lanes>>;

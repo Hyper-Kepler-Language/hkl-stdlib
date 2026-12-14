@@ -41,6 +41,15 @@ private ptr<uint8> io_start(ref uint8[] bytes) {
     return (ref bytes[0]) as ptr<uint8>;
 }
 
+// What a `read` that the program wrote says it read, into room for `room` bytes. The
+// code here builds on that number, so one outside 0 to `room` stops the program.
+private int io_got(copy int got, copy int room) {
+    if got < 0 || got > room {
+        panic(ref format "a `Reader` said it read {got} bytes into room for {room}");
+    }
+    return got;
+}
+
 // ----- readers and writers -----
 
 // Something bytes are read from, a few at a time, until there are no more.
@@ -64,7 +73,7 @@ public interface Reader {
             // What is still empty, as a slice of its own for this round.
             ptr<uint8> empty = io_at(copy start, copy filled);
             mut uint8[] rest = unsafe { slice_of::<uint8>(copy empty, count - filled); };
-            int got = (borrow self).read(borrow rest)?;
+            int got = io_got((borrow self).read(borrow rest)?, count - filled);
             if got == 0 {
                 return Error::InvalidData;
             }
@@ -78,7 +87,7 @@ public interface Reader {
         mut List<uint8> bytes = new List<uint8>();
         mut uint8[4096] piece = [0; 4096];
         while true {
-            int got = (borrow self).read(borrow piece)?;
+            int got = io_got((borrow self).read(borrow piece)?, 4096);
             if got == 0 {
                 break;
             }
@@ -95,11 +104,11 @@ public interface Reader {
         mut String text = new String("");
         mut uint8[4096] piece = [0; 4096];
         while true {
-            int got = (borrow self).read(borrow piece)?;
+            int got = io_got((borrow self).read(borrow piece)?, 4096);
             if got == 0 {
                 break;
             }
-            (borrow text).push_str(str_from(io_start(ref piece), copy got));
+            (borrow text).push_str(unsafe { str_from(io_start(ref piece), copy got); });
         }
         return text;
     }
@@ -400,7 +409,7 @@ public type BufferedReader<R: Reader> {
 
 extend<R: Reader> BufferedReader<R> {
     public BufferedReader<R> new(move R reader) {
-        return BufferedReader<R> { reader = move reader; buffer = hkl_mem_alloc(piece_size); start = 0; end = 0; broken = false; };
+        return BufferedReader<R> { reader = move reader; buffer = unsafe { hkl_mem_alloc(piece_size); }; start = 0; end = 0; broken = false; };
     }
 
     // Reads the next piece. False at the end, and when reading fails.
@@ -408,7 +417,7 @@ extend<R: Reader> BufferedReader<R> {
         mut uint8[] room = unsafe { slice_of::<uint8>(copy self.buffer, piece_size); };
         mut int got = 0;
         switch by (borrow self.reader).read(borrow room) {
-            ok count => { got = copy count; }
+            ok count => { got = io_got(copy count, piece_size); }
             error why => { self.broken = true; }
         }
         self.start = 0;
@@ -451,7 +460,7 @@ extend<R: Reader> BufferedReader<R> {
                 if length > 0 && unsafe { self.buffer[stop - 1] == '\r'; } {
                     length -= 1;
                 }
-                (borrow line).push_str(str_from(io_at(copy self.buffer, copy self.start), copy length));
+                (borrow line).push_str(unsafe { str_from(io_at(copy self.buffer, copy self.start), copy length); });
                 self.start = stop + 1;
                 done = true;
             } else {
@@ -459,7 +468,7 @@ extend<R: Reader> BufferedReader<R> {
                     length -= 1;
                     held = true;
                 }
-                (borrow line).push_str(str_from(io_at(copy self.buffer, copy self.start), copy length));
+                (borrow line).push_str(unsafe { str_from(io_at(copy self.buffer, copy self.start), copy length); });
                 self.start = copy self.end;
             }
         }
@@ -521,12 +530,12 @@ extend<R: Reader> BufferedReader<R> with Reader {
 
 extend<R: Reader> BufferedReader<R> with Drop {
     void drop(borrow self) {
-        hkl_mem_free(copy self.buffer);
+        unsafe { hkl_mem_free(copy self.buffer); }
     }
 }
 
 // It goes to another task if what it reads from can.
-extend<R: Reader + Send> BufferedReader<R> with Send {
+unsafe extend<R: Reader + Send> BufferedReader<R> with Send {
 }
 
 // Collects what is written and hands it to a writer in large pieces. It owns the
@@ -541,7 +550,7 @@ public type BufferedWriter<W: Writer> {
 
 extend<W: Writer> BufferedWriter<W> {
     public BufferedWriter<W> new(move W writer) {
-        return BufferedWriter<W> { writer = move writer; buffer = hkl_mem_alloc(piece_size); used = 0; };
+        return BufferedWriter<W> { writer = move writer; buffer = unsafe { hkl_mem_alloc(piece_size); }; used = 0; };
     }
 
     // Hands what is collected to the writer.
@@ -596,9 +605,9 @@ extend<W: Writer> BufferedWriter<W> with Drop {
             error why => {}
             default => {}
         }
-        hkl_mem_free(copy self.buffer);
+        unsafe { hkl_mem_free(copy self.buffer); }
     }
 }
 
-extend<W: Writer + Send> BufferedWriter<W> with Send {
+unsafe extend<W: Writer + Send> BufferedWriter<W> with Send {
 }

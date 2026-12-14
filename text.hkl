@@ -222,7 +222,7 @@ public float? parse_float(ref str text) {
     }
     ptr<uint8> copied = hkl_c_string(ref text);
     float value = unsafe { c_strtod(copy copied, 0 as ptr<uint8>); };
-    hkl_c_string_free(copy copied);
+    unsafe { hkl_c_string_free(copy copied); }
     return value;
 }
 
@@ -468,7 +468,7 @@ private String replaced(ref str text, ref str part, ref str instead, copy bool o
 public String repeat(ref str text, copy int times) {
     mut String out = new String("");
     if times > 0 {
-        (borrow out).reserve((ref text).len() * times);
+        (borrow out).reserve(hkl_size_mul((ref text).len(), copy times));
     }
     for (int i in 0..times) {
         (borrow out).push_str(ref text);
@@ -527,7 +527,7 @@ extend Chars {
         }
         (uint32, int) found = utf8_step(ref self.text, copy self.at);
         self.at = copy found.1;
-        return found.0 as char;
+        return char_or_replacement(copy found.0);
     }
 }
 
@@ -576,7 +576,8 @@ public String! from_utf16(ref uint16[] units) {
         uint32 unit = units[i] as uint32;
         i += 1;
         if unit < 55296 || unit > 57343 {
-            (borrow out).push_char(unit as char);
+            // Below 0xD800 or above 0xDFFF, and below 0x10000: a character.
+            (borrow out).push_char((unit as char?).or('\u{FFFD}'));
             continue;
         }
         // The first half of a pair, and the second right behind it.
@@ -588,7 +589,8 @@ public String! from_utf16(ref uint16[] units) {
             return Error::InvalidData;
         }
         i += 1;
-        (borrow out).push_char((65536 + (unit - 55296) * 1024 + (second - 56320)) as char);
+        // From 0x10000 to 0x10FFFF: a character.
+        (borrow out).push_char(((65536 + (unit - 55296) * 1024 + (second - 56320)) as char?).or('\u{FFFD}'));
     }
     return out;
 }

@@ -709,7 +709,7 @@ public List<Address>! lookup(ref str host, copy int port) {
     ptr<uint8> name = hkl_c_string(ref host);
     mut int found = 0;
     int32 failed = unsafe { net_lookup(copy name, 0 as ptr<uint8>, ((borrow hints) as ptr<int32[12]>) as ptr<uint8>, (borrow found) as ptr<int>); };
-    hkl_c_string_free(copy name);
+    unsafe { hkl_c_string_free(copy name); }
     if failed != 0 || found == 0 {
         return Error::NotFound;
     }
@@ -1588,7 +1588,7 @@ extend Waiter {
         int size = if on_windows() { 16; } else { 8; };
         int read_bit = pick(1, 1, 256);
         int write_bit = pick(4, 4, 16);
-        ptr<uint8> entries = hkl_mem_alloc(count * size);
+        ptr<uint8> entries = unsafe { hkl_mem_alloc(count * size); };
         for (int i in 0..count) {
             int base = i * size;
             int handle = copy self.handles[i];
@@ -1658,7 +1658,7 @@ extend Waiter {
                 }
             }
         }
-        hkl_mem_free(copy entries);
+        unsafe { hkl_mem_free(copy entries); }
         switch by failed {
             some why => { return why; }
             none => {}

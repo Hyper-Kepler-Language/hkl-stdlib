@@ -98,8 +98,14 @@ extend<T: Deepcopy> Checked<T> {
         if (ref self.users).get() < 0 {
             panic("a `Checked` value is read while it is being changed");
         }
+        // The copy may run code of the value's own, which may reach this same
+        // `Checked`: it is in use meanwhile, as in `read`.
+        int users = (ref self.users).get();
+        (ref self.users).set(users + 1);
         ptr<T> at = (ref self.value).place();
-        return unsafe { deep at[0]; };
+        T copied = unsafe { deep at[0]; };
+        (ref self.users).set((ref self.users).get() - 1);
+        return copied;
     }
 }
 
@@ -112,8 +118,9 @@ extend<T: Deepcopy> Checked<T> {
 //
 // What an arena hands out refers to the arena: while a value from it is in use, the
 // arena can be neither reset nor moved nor released, and the compiler checks that. It
-// holds values that own nothing (numbers, and types made of them), because nothing
-// is released one by one. One task has all of an arena.
+// holds values that own nothing and refer to nothing (numbers, and types made of
+// them), because nothing is released one by one and what a value refers to is not
+// known to live as long as the arena. One task has all of an arena.
 public type Arena {
     // The block that pieces are handed out of right now, and how much of it is used.
     private Cell<ptr<uint8>> block;
@@ -144,13 +151,13 @@ extend Arena {
 
     // `bytes` bytes of the arena, at an address that any value can be at.
     ptr<uint8> take(ref self, copy int bytes) {
-        int wanted = if bytes > 0 { (bytes + 15) / 16 * 16; } else { 16; };
-        if (ref self.used).get() + wanted > (ref self.room).get() {
+        int wanted = if bytes > 0 { hkl_size_add(copy bytes, 15) / 16 * 16; } else { 16; };
+        if hkl_size_add((ref self.used).get(), copy wanted) > (ref self.room).get() {
             mut int size = (ref self.block_bytes).get();
             if wanted > size {
                 size = copy wanted;
             }
-            ptr<uint8> fresh = hkl_mem_alloc(arena_head + size);
+            ptr<uint8> fresh = unsafe { hkl_mem_alloc(hkl_size_add(arena_head, copy size)); };
             ptr<int> head = fresh as ptr<int>;
             unsafe {
                 head[0] = (ref self.block).get() as int;
@@ -169,6 +176,8 @@ extend Arena {
     // Puts a value into the arena and gives the place it is at, to read and to
     // change for as long as the arena is not reset.
     public borrow T put<T>(ref self, copy T value) {
+        // What the value refers to is not known to live as long as the arena.
+        hkl_refers_to_nothing::<T>();
         mut ptr<T> place = (ref self).take(size_of::<T>()) as ptr<T>;
         unsafe {
             place[0] = copy value;
@@ -178,10 +187,11 @@ extend Arena {
 
     // `count` places side by side that all hold `value`, as a slice.
     public T[] slice<T>(ref self, copy int count, copy T value) {
+        hkl_refers_to_nothing::<T>();
         if count < 0 {
             panic("an arena cannot hand out fewer than no places");
         }
-        mut ptr<T> places = (ref self).take(count * size_of::<T>()) as ptr<T>;
+        mut ptr<T> places = (ref self).take(size_for::<T>(copy count)) as ptr<T>;
         for (int i in 0..count) {
             unsafe {
                 places[i] = copy value;
@@ -203,7 +213,7 @@ extend Arena {
         unsafe {
             bytes[count] = 0;
         }
-        return str_from(copy bytes, copy count);
+        return unsafe { str_from(copy bytes, copy count); };
     }
 
     // Gives back everything that was handed out. The largest block is kept for what
@@ -219,12 +229,12 @@ extend Arena {
             int size = unsafe { copy head[1]; };
             if size > kept_size {
                 if (kept as int) != 0 {
-                    hkl_mem_free(copy kept);
+                    unsafe { hkl_mem_free(copy kept); }
                 }
                 kept = copy block;
                 kept_size = copy size;
             } else {
-                hkl_mem_free(copy block);
+                unsafe { hkl_mem_free(copy block); }
             }
             block = copy before;
         }
@@ -252,7 +262,7 @@ extend Arena with Drop {
         while (block as int) != 0 {
             ptr<int> head = block as ptr<int>;
             ptr<uint8> before = unsafe { head[0] as ptr<uint8>; };
-            hkl_mem_free(copy block);
+            unsafe { hkl_mem_free(copy block); }
             block = copy before;
         }
     }
@@ -416,13 +426,13 @@ public T zeroed<T: Zero>() {
         ptr<T> place = (ref memory_zeros) as ptr<T>;
         return unsafe { copy place[0]; };
     }
-    ptr<uint8> fresh = hkl_mem_alloc(copy size);
+    ptr<uint8> fresh = unsafe { hkl_mem_alloc(copy size); };
     ptr<T> place = fresh as ptr<T>;
     unsafe {
         memory_set_bytes(copy fresh, 0, size as uint64);
     }
     T made = unsafe { copy place[0]; };
-    hkl_mem_free(copy fresh);
+    unsafe { hkl_mem_free(copy fresh); }
     return made;
 }
 
@@ -437,10 +447,11 @@ private void owns_nothing<T>() {
 
 // The bytes a value is kept in, to read: what a file or the network is sent, or what
 // a hash is worked out from. Only for a type that owns nothing, which the compiler
-// checks where it is called. The bytes that a type leaves free between its fields, so
-// that each is aligned, have no set value.
+// checks where it is called, and has no bytes between its fields or after them that
+// are never written (a `T` made of numbers, side by side).
 public uint8[] bytes_of<T>(ref T value) {
     owns_nothing::<T>();
+    hkl_numbers_only::<T>();
     ptr<uint8> start = (ref value) as ptr<uint8>;
     return unsafe { slice_of::<uint8>(copy start, size_of::<T>()); };
 }
@@ -450,6 +461,7 @@ public uint8[] bytes_of<T>(ref T value) {
 // may be any place, also one a `T` could not be at in memory. Stops the program unless
 // all of its bytes are there, as an index does.
 public T number_at<T: Number>(ref uint8[] bytes, copy int at) {
+    hkl_numbers_only::<T>();
     int size = size_of::<T>();
     if at < 0 || at > (ref bytes).len() - size {
         panic("number_at: the bytes end before the number does");
@@ -527,9 +539,10 @@ public void fill<T>(borrow T[] items, copy T value) {
 // comes first, 0 if their bytes are the same, above 0 if `second` comes first. Of two
 // where one starts with the other, the shorter comes first. For numbers of more than
 // one byte this is not the order of the numbers, as the lowest byte comes first in
-// memory. Only for elements that own nothing.
+// memory. Only for elements that own nothing and have no gaps, as for `bytes_of`.
 public int compare_bytes<T>(ref T[] first, ref T[] second) {
     owns_nothing::<T>();
+    hkl_numbers_only::<T>();
     int mine = (ref first).len() * size_of::<T>();
     int theirs = (ref second).len() * size_of::<T>();
     int shared = if mine < theirs { copy mine; } else { copy theirs; };
@@ -577,9 +590,10 @@ extend<T> T[] {
     }
 
     // The bytes the elements are kept in, to read. Only for elements that own
-    // nothing, which the compiler checks where it is called.
+    // nothing and have no gaps, which the compiler checks where it is called.
     public uint8[] as_bytes(ref self) {
         owns_nothing::<T>();
+        hkl_numbers_only::<T>();
         ptr<uint8> start = (ref self).as_ptr() as ptr<uint8>;
         return unsafe { slice_of::<uint8>(copy start, (ref self).len() * size_of::<T>()); };
     }
@@ -589,6 +603,7 @@ extend<T: Number> T[] {
     // The bytes of the numbers, to change. Any bytes can be written: every pattern of
     // bytes is a number.
     public uint8[] as_mut_bytes(borrow self) {
+        hkl_numbers_only::<T>();
         ptr<uint8> start = (ref self).as_ptr() as ptr<uint8>;
         return unsafe { slice_of::<uint8>(copy start, (ref self).len() * size_of::<T>()); };
     }
@@ -598,6 +613,8 @@ extend<T: Number> T[] {
     // number of `U`s and start at an address that a `U` can be at; for that,
     // `List<U>::from_bytes` copies them into a list of their own.
     public U[]? as_slice_of<U: Number>(ref self) {
+        hkl_numbers_only::<T>();
+        hkl_numbers_only::<U>();
         int bytes = (ref self).len() * size_of::<T>();
         int start = (ref self).as_ptr() as int;
         if bytes % size_of::<U>() != 0 || start % align_of::<U>() != 0 {
@@ -609,6 +626,8 @@ extend<T: Number> T[] {
 
     // The same, to change.
     public U[]? as_mut_slice_of<U: Number>(borrow self) {
+        hkl_numbers_only::<T>();
+        hkl_numbers_only::<U>();
         int bytes = (ref self).len() * size_of::<T>();
         int start = (ref self).as_ptr() as int;
         if bytes % size_of::<U>() != 0 || start % align_of::<U>() != 0 {

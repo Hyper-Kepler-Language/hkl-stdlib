@@ -376,8 +376,11 @@ public uint64 bits_of_int(copy int value) {
 }
 
 // The whole number that the lowest `size` bytes of `bits` are, with its sign: of two
-// bytes, 65535 is -1.
+// bytes, 65535 is -1. Stops the program for a `size` that is not from 1 to 8.
 public int int_of_bits(copy uint64 bits, copy int size) {
+    if size < 1 || size > 8 {
+        panic("int_of_bits: the size is a number of bytes from 1 to 8");
+    }
     mut uint64 whole = copy bits;
     if size < 8 {
         uint64 width = (size * 8) as uint64;

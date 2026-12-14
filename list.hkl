@@ -46,14 +46,14 @@ extend<T> List<T> {
     // memory: what `hkl_mem_realloc` makes of a null pointer.
     private void resize_block(borrow self, copy int wanted) {
         unsafe {
-            self.data = hkl_mem_realloc(self.data as ptr<uint8>, wanted * size_of::<T>()) as ptr<T>;
+            self.data = hkl_mem_realloc(self.data as ptr<uint8>, size_for::<T>(copy wanted)) as ptr<T>;
         }
         self.cap = copy wanted;
     }
 
     // Makes room for one more element, doubling the block.
     private void grow(borrow self) {
-        int wanted = if self.cap == 0 { 4; } else { self.cap * 2; };
+        int wanted = if self.cap == 0 { 4; } else { hkl_size_mul(copy self.cap, 2); };
         (borrow self).resize_block(copy wanted);
     }
 
@@ -123,7 +123,8 @@ extend<T> List<T> {
 
     // Releases the elements from `count` on, so that `count` are left.
     public void truncate(borrow self, copy int count) {
-        while self.len > count {
+        // A count below 0 empties the list.
+        while self.len > count && self.len > 0 {
             self.len -= 1;
             unsafe {
                 T removed = move self.data[self.len];
@@ -305,11 +306,18 @@ extend<T> List<T> with Growable<T> {
     }
 
     void reserve(borrow self, copy int additional) {
-        int needed = self.len + additional;
+        if additional <= 0 {
+            return;
+        }
+        int needed = hkl_size_add(copy self.len, copy additional);
         if needed > self.cap {
             mut int wanted = if self.cap == 0 { 4; } else { copy self.cap; };
-            while wanted < needed {
+            // Doubling, as long as that does not go past what is needed.
+            while wanted < needed && wanted <= needed / 2 {
                 wanted = wanted * 2;
+            }
+            if wanted < needed {
+                wanted = copy needed;
             }
             (borrow self).resize_block(copy wanted);
         }
@@ -342,6 +350,7 @@ extend<T: Number> List<T> {
     // sees them as numbers where they are, when they are where a `T` can be. Stops the
     // program unless the bytes are a whole number of `T`s.
     public List<T> from_bytes(ref uint8[] bytes) {
+        hkl_numbers_only::<T>();
         int size = size_of::<T>();
         int count = (ref bytes).len() / size;
         if count * size != (ref bytes).len() {
@@ -401,10 +410,10 @@ extend<T> List<T> with Equal {
 }
 
 // A list can go where its elements can.
-extend<T: Send> List<T> with Send {
+unsafe extend<T: Send> List<T> with Send {
 }
 
-extend<T: Share> List<T> with Share {
+unsafe extend<T: Share> List<T> with Share {
 }
 
 // ----- taking the elements out -----

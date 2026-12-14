@@ -37,14 +37,14 @@ extend<T> Deque<T> {
 
     // Moves the elements, in order, into a block for `wanted` elements.
     private void resize_block(borrow self, copy int wanted) {
-        ptr<T> block = hkl_mem_alloc(wanted * size_of::<T>()) as ptr<T>;
+        ptr<T> block = unsafe { hkl_mem_alloc(size_for::<T>(copy wanted)); } as ptr<T>;
         unsafe {
             for (int i in 0..self.len) {
                 block[i] = move self.data[(ref self).place(copy i)];
             }
         }
         if self.cap > 0 {
-            hkl_mem_free(self.data as ptr<uint8>);
+            unsafe { hkl_mem_free(self.data as ptr<uint8>); }
         }
         self.data = copy block;
         self.head = 0;
@@ -53,7 +53,7 @@ extend<T> Deque<T> {
 
     private void make_room(borrow self) {
         if self.len == self.cap {
-            int wanted = if self.cap == 0 { 8; } else { self.cap * 2; };
+            int wanted = if self.cap == 0 { 8; } else { hkl_size_mul(copy self.cap, 2); };
             (borrow self).resize_block(copy wanted);
         }
     }
@@ -182,11 +182,15 @@ extend<T> Deque<T> with Growable<T> {
     }
 
     void reserve(borrow self, copy int additional) {
-        int needed = self.len + additional;
+        if additional <= 0 {
+            return;
+        }
+        int needed = hkl_size_add(copy self.len, copy additional);
         if needed > self.cap {
+            // The ring has a power of two places.
             mut int wanted = if self.cap == 0 { 8; } else { copy self.cap; };
             while wanted < needed {
-                wanted = wanted * 2;
+                wanted = hkl_size_mul(copy wanted, 2);
             }
             (borrow self).resize_block(copy wanted);
         }
@@ -197,7 +201,7 @@ extend<T> Deque<T> with Drop {
     void drop(borrow self) {
         (borrow self).clear();
         if self.cap > 0 {
-            hkl_mem_free(self.data as ptr<uint8>);
+            unsafe { hkl_mem_free(self.data as ptr<uint8>); }
         }
     }
 }
@@ -214,14 +218,14 @@ extend<T: Deepcopy> Deque<T> with Deepcopy {
     }
 }
 
-extend<T: Send> Deque<T> with Send {
+unsafe extend<T: Send> Deque<T> with Send {
 }
 
 // A deque that is not given is empty.
 extend<T> Deque<T> with Zero {
 }
 
-extend<T: Share> Deque<T> with Share {
+unsafe extend<T: Share> Deque<T> with Share {
 }
 
 // The elements of a deque, handed out front first: what `drain` gives.
@@ -262,7 +266,7 @@ extend<T> DequeDrain<T> with Drop {
             self.len -= 1;
         }
         if self.cap > 0 {
-            hkl_mem_free(self.data as ptr<uint8>);
+            unsafe { hkl_mem_free(self.data as ptr<uint8>); }
         }
     }
 }

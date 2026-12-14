@@ -25,33 +25,33 @@ extend Atomic {
     }
 
     public int get(ref self) {
-        return atomic_load((ref self.value).place());
+        return unsafe { atomic_load((ref self.value).place()); };
     }
 
     public void set(ref self, copy int value) {
-        atomic_store((ref self.value).place(), copy value);
+        unsafe { atomic_store((ref self.value).place(), copy value); }
     }
 
     // Adds `amount` and gives the new value.
     public int add(ref self, copy int amount) {
-        return atomic_add((ref self.value).place(), copy amount) + amount;
+        return unsafe { atomic_add((ref self.value).place(), copy amount); } + amount;
     }
 
     // Puts a new value in and gives the one that was there.
     public int swap(ref self, copy int value) {
-        return atomic_swap((ref self.value).place(), copy value);
+        return unsafe { atomic_swap((ref self.value).place(), copy value); };
     }
 
     // Puts `value` in if the number is `expected`, and says whether it did.
     public bool replace(ref self, copy int expected, copy int value) {
-        return atomic_replace((ref self.value).place(), copy expected, copy value);
+        return unsafe { atomic_replace((ref self.value).place(), copy expected, copy value); };
     }
 }
 
-extend Atomic with Send {
+unsafe extend Atomic with Send {
 }
 
-extend Atomic with Share {
+unsafe extend Atomic with Share {
 }
 
 // A `bool` that several tasks read and change at once, each change as a whole: a
@@ -67,18 +67,18 @@ extend AtomicBool {
     }
 
     public bool get(ref self) {
-        return atomic_load((ref self.value).place()) != 0;
+        return unsafe { atomic_load((ref self.value).place()); } != 0;
     }
 
     public void set(ref self, copy bool value) {
         int number = if value { 1; } else { 0; };
-        atomic_store((ref self.value).place(), copy number);
+        unsafe { atomic_store((ref self.value).place(), copy number); }
     }
 
     // Puts a new value in and gives the one that was there.
     public bool swap(ref self, copy bool value) {
         int number = if value { 1; } else { 0; };
-        return atomic_swap((ref self.value).place(), copy number) != 0;
+        return unsafe { atomic_swap((ref self.value).place(), copy number); } != 0;
     }
 
     // Puts `value` in if the flag is `expected`, and says whether it did. Of several
@@ -86,14 +86,14 @@ extend AtomicBool {
     public bool replace(ref self, copy bool expected, copy bool value) {
         int from = if expected { 1; } else { 0; };
         int to = if value { 1; } else { 0; };
-        return atomic_replace((ref self.value).place(), copy from, copy to);
+        return unsafe { atomic_replace((ref self.value).place(), copy from, copy to); };
     }
 }
 
-extend AtomicBool with Send {
+unsafe extend AtomicBool with Send {
 }
 
-extend AtomicBool with Share {
+unsafe extend AtomicBool with Share {
 }
 
 // ----- locks -----
@@ -150,10 +150,10 @@ extend<T> Lock<T> with Drop {
     }
 }
 
-extend<T: Send> Lock<T> with Send {
+unsafe extend<T: Send> Lock<T> with Send {
 }
 
-extend<T: Send> Lock<T> with Share {
+unsafe extend<T: Send> Lock<T> with Share {
 }
 
 // A lock that owns the value it guards, for a value that is read much more often
@@ -237,11 +237,11 @@ extend<T> ReadWriteLock<T> with Drop {
     }
 }
 
-extend<T: Send> ReadWriteLock<T> with Send {
+unsafe extend<T: Send> ReadWriteLock<T> with Send {
 }
 
 // Readers look at the value at the same time, so it must be one that can be shared.
-extend<T: Send + Share> ReadWriteLock<T> with Share {
+unsafe extend<T: Send + Share> ReadWriteLock<T> with Share {
 }
 
 // A value that is made once, by the first task that asks for it, and is the same for
@@ -264,15 +264,15 @@ extend<T> Once<T> {
     // for it, and no later call runs its `make`. `make` must not ask this `Once`
     // itself: it would wait for itself.
     public ref T get(ref self, copy function<T()> make) {
-        if atomic_load((ref self.made).place()) == 0 {
+        if unsafe { atomic_load((ref self.made).place()); } == 0 {
             hkl_sys_lock(copy self.sys);
-            if atomic_load((ref self.made).place()) == 0 {
-                mut ptr<T> block = hkl_mem_alloc(size_of::<T>()) as ptr<T>;
+            if unsafe { atomic_load((ref self.made).place()); } == 0 {
+                mut ptr<T> block = unsafe { hkl_mem_alloc(size_of::<T>()); } as ptr<T>;
                 unsafe {
                     block[0] = make();
                 }
                 (ref self.place).set(copy block);
-                atomic_store((ref self.made).place(), 1);
+                unsafe { atomic_store((ref self.made).place(), 1); }
             }
             hkl_sys_unlock(copy self.sys);
         }
@@ -284,27 +284,27 @@ extend<T> Once<T> {
 
     // Whether the value was made already.
     public bool is_made(ref self) {
-        return atomic_load((ref self.made).place()) != 0;
+        return unsafe { atomic_load((ref self.made).place()); } != 0;
     }
 }
 
 extend<T> Once<T> with Drop {
     void drop(borrow self) {
-        if atomic_load((ref self.made).place()) != 0 {
+        if unsafe { atomic_load((ref self.made).place()); } != 0 {
             ptr<T> block = (ref self.place).get();
             unsafe {
                 T last = move block[0];
             }
-            hkl_mem_free(block as ptr<uint8>);
+            unsafe { hkl_mem_free(block as ptr<uint8>); }
         }
         hkl_sys_free(copy self.sys);
     }
 }
 
-extend<T: Send> Once<T> with Send {
+unsafe extend<T: Send> Once<T> with Send {
 }
 
-extend<T: Send + Share> Once<T> with Share {
+unsafe extend<T: Send + Share> Once<T> with Share {
 }
 
 // ----- channels -----
@@ -376,16 +376,19 @@ private void pipe_release<T>(copy ptr<Pipe<T>> pipe, copy bool sender, copy bool
         hkl_mem_free(pipe[0].places as ptr<uint8>);
         hkl_sys_free(copy pipe[0].sys);
     }
-    hkl_mem_free(pipe as ptr<uint8>);
+    unsafe { hkl_mem_free(pipe as ptr<uint8>); }
 }
 
 extend<T> Channel<T> {
     public Channel<T> new(copy int places) {
+        // A value in a channel goes to another task and stays there until it is
+        // received, so it must not be a view of something that could be gone by then.
+        hkl_refers_to_nothing::<T>();
         int room = if places > 0 { places; } else { 1; };
-        ptr<Pipe<T>> pipe = hkl_mem_alloc(size_of::<Pipe<T>>()) as ptr<Pipe<T>>;
+        ptr<Pipe<T>> pipe = unsafe { hkl_mem_alloc(size_of::<Pipe<T>>()); } as ptr<Pipe<T>>;
         unsafe {
             pipe[0].sys = hkl_sys_new();
-            pipe[0].places = hkl_mem_alloc(room * size_of::<T>()) as ptr<T>;
+            pipe[0].places = hkl_mem_alloc(size_for::<T>(copy room)) as ptr<T>;
             pipe[0].room = copy room;
             pipe[0].first = 0;
             pipe[0].count = 0;
@@ -443,6 +446,7 @@ extend<T> Sender<T> {
     // `Error::Closed` if nobody is left to receive it, and with `Error::Cancelled` if
     // the task is asked to stop while it waits; the value is released then.
     public void! send(ref self, move T value) {
+        hkl_refers_to_nothing::<T>();
         ptr<Pipe<T>> pipe = copy self.pipe;
         unsafe {
             hkl_sys_lock(copy pipe[0].sys);
@@ -470,6 +474,7 @@ extend<T> Sender<T> {
     // `none` says that it went; a value that could not go, because the channel is
     // full or nobody is left to receive it, is handed back.
     public T? try_send(ref self, move T value) {
+        hkl_refers_to_nothing::<T>();
         ptr<Pipe<T>> pipe = copy self.pipe;
         unsafe {
             hkl_sys_lock(copy pipe[0].sys);
@@ -489,6 +494,7 @@ extend<T> Sender<T> {
     // As `send`, but waits no longer than `milliseconds` for room: fails with
     // `Error::TimedOut` then, and the value is released.
     public void! send_within(ref self, move T value, copy int milliseconds) {
+        hkl_refers_to_nothing::<T>();
         ptr<Pipe<T>> pipe = copy self.pipe;
         int until = hkl_now_ms() + milliseconds;
         unsafe {
@@ -648,16 +654,16 @@ extend<T> Receiver<T> with Drop {
     }
 }
 
-extend<T: Send> Sender<T> with Send {
+unsafe extend<T: Send> Sender<T> with Send {
 }
 
-extend<T: Send> Sender<T> with Share {
+unsafe extend<T: Send> Sender<T> with Share {
 }
 
-extend<T: Send> Receiver<T> with Send {
+unsafe extend<T: Send> Receiver<T> with Send {
 }
 
-extend<T: Send> Receiver<T> with Share {
+unsafe extend<T: Send> Receiver<T> with Share {
 }
 
 // ----- a pointer that counts its owners -----
@@ -674,7 +680,7 @@ private type Counted<T> {
 private void counted_unwatch<T>(copy ptr<Counted<T>> block) {
     bool last = unsafe { count_add((ref block[0].watchers).place(), -1) == 1; };
     if last {
-        hkl_mem_free(block as ptr<uint8>);
+        unsafe { hkl_mem_free(block as ptr<uint8>); }
     }
 }
 
@@ -687,7 +693,7 @@ public type Shared<T> {
 
 extend<T> Shared<T> {
     public Shared<T> new(move T value) {
-        ptr<Counted<T>> block = hkl_mem_alloc(size_of::<Counted<T>>()) as ptr<Counted<T>>;
+        ptr<Counted<T>> block = unsafe { hkl_mem_alloc(size_of::<Counted<T>>()); } as ptr<Counted<T>>;
         unsafe {
             atomic_store((ref block[0].owners).place(), 1);
             atomic_store((ref block[0].watchers).place(), 1);
@@ -747,10 +753,10 @@ extend<T> Shared<T> with Drop {
     }
 }
 
-extend<T: Send + Share> Shared<T> with Send {
+unsafe extend<T: Send + Share> Shared<T> with Send {
 }
 
-extend<T: Send + Share> Shared<T> with Share {
+unsafe extend<T: Send + Share> Shared<T> with Share {
 }
 
 // Looks at the value of a `Shared` without owning it: it does not keep the value
@@ -765,7 +771,7 @@ extend<T> Weak<T> {
     // One more owner of the value, or `none` if the last owner is gone.
     public Shared<T>? share(ref self) {
         ptr<int> owners = unsafe { (ref self.block[0].owners).place(); };
-        if count_claim(copy owners) {
+        if unsafe { count_claim(copy owners); } {
             return Shared<T>::counted(copy self.block);
         }
         return none;
@@ -796,8 +802,8 @@ extend<T> Weak<T> with Drop {
     }
 }
 
-extend<T: Send + Share> Weak<T> with Send {
+unsafe extend<T: Send + Share> Weak<T> with Send {
 }
 
-extend<T: Send + Share> Weak<T> with Share {
+unsafe extend<T: Send + Share> Weak<T> with Share {
 }

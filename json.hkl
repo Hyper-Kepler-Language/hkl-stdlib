@@ -704,7 +704,7 @@ private JsonValue!JsonError json_read_number(ref str src, borrow JsonCursor c) {
     }
     ptr<uint8> c_text = hkl_c_string(ref written);
     float value = unsafe { json_strtod(copy c_text, 0 as ptr<ptr<uint8>>); };
-    hkl_c_string_free(copy c_text);
+    unsafe { hkl_c_string_free(copy c_text); }
     // Like `serde_json`, a number too large for a float is refused rather than
     // read as infinity, which JSON cannot write.
     if value - value != 0.0 {

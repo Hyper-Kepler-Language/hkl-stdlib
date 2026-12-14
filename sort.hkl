@@ -332,7 +332,7 @@ public void stable_sort_with<T, O: Order<T>>(borrow T[] items, move O order) {
     }
     // The runs are merged back and forth between the slice and a second block,
     // doubling in length each time.
-    ptr<T> spare = hkl_mem_alloc(count * size_of::<T>()) as ptr<T>;
+    ptr<T> spare = unsafe { hkl_mem_alloc(count * size_of::<T>()); } as ptr<T>;
     mut ptr<T> from = copy data;
     mut ptr<T> to = copy spare;
     mut int width = copy run_length;
@@ -357,7 +357,7 @@ public void stable_sort_with<T, O: Order<T>>(borrow T[] items, move O order) {
             }
         }
     }
-    hkl_mem_free(spare as ptr<uint8>);
+    unsafe { hkl_mem_free(spare as ptr<uint8>); }
 }
 
 // Sorts in the order of `<`; equal elements keep the order they had.
