@@ -49,6 +49,11 @@ private extern "C" {
     // (0xFFFF), elsewhere with the number the system gives that question.
     uint32 win_processor_count(copy uint16 which) as "GetActiveProcessorCount";
     int hkl_sysconf(copy int32 name) as "sysconf";
+    // How a dynamic library keeps itself loaded: on Windows by the address of
+    // something in it, elsewhere by opening its own file once more.
+    int32 win_module_handle(copy uint32 flags, copy ptr<uint8> address, copy ptr<uint8> module) as "GetModuleHandleExW";
+    int32 hkl_dladdr(copy ptr<uint8> address, copy ptr<uint8> info) as "dladdr";
+    ptr<uint8> hkl_dlopen(copy ptr<uint8> path, copy int32 flags) as "dlopen";
 }
 
 // Stops the program with a message. The program also says where the `panic` is
@@ -835,7 +840,8 @@ public bool on_macos() {
 // What every program needs while it runs. The compiler calls some of these by name:
 // `hkl_alloc`, `hkl_dealloc`, `hkl_index`, `hkl_range`, `hkl_overflow`, `hkl_div_zero`,
 // `hkl_shift_range`, `hkl_str_eq`, `hkl_set_args`, `hkl_arg_count`, `hkl_arg_list`, `hkl_main_failed`,
-// `hkl_half_to_float` and `hkl_double_to_half`.
+// `hkl_half_to_float` and `hkl_double_to_half`, and in a library `hkl_library_claim`,
+// `hkl_library_ready` and `hkl_library_leave`.
 
 // Allocations that have not been freed yet. With the environment variable
 // `HKL_LEAK_CHECK` set, a program that ends with any left over says so and exits with
@@ -1237,6 +1243,79 @@ private void hkl_set_args(copy int32 argc, copy ptr<ptr<uint8>> argv) {
     if hkl_cell_swap(ref hkl_reporting, 1) == 0 {
         unsafe {
             atexit(hkl_report_leaks);
+        }
+    }
+}
+
+// ----- a library -----
+//
+// A library has no `main`. C calls its exports, and the first call sets it up: the
+// compiler writes that part (`hkl_library_enter`), and these are the parts it calls.
+// A library does not set up the leak check, and has no arguments of the program.
+
+// 0 before the first call of an export, 1 while that call sets the library up, 2 after.
+private Cell<int> hkl_library_state;
+// 1 in a dynamic library that has not started a thread yet, 2 once it has.
+private Cell<int> hkl_library_pinning;
+
+// Gives true to the call that sets the library up. A call on another thread at the
+// same time waits until that is done, and gets false.
+private bool hkl_library_claim() {
+    while true {
+        int now = hkl_cell_load(ref hkl_library_state);
+        if now == 2 {
+            return false;
+        }
+        if now == 0 && hkl_cell_replace(ref hkl_library_state, 0, 1) {
+            return true;
+        }
+        unsafe {
+            hkl_os_yield();
+        }
+    }
+    return false;
+}
+
+// The library is set up.
+private void hkl_library_ready(copy bool is_dynamic) {
+    if is_dynamic {
+        hkl_cell_store(ref hkl_library_pinning, 1);
+    }
+    hkl_cell_store(ref hkl_library_state, 2);
+}
+
+// After every call of an export: what it wrote to the output goes out before C goes on.
+private void hkl_library_leave() {
+    if hkl_cell_load(ref hkl_out_used) > 0 {
+        hkl_flush();
+    }
+}
+
+// A dynamic library that starts a thread stays loaded until the program ends: the
+// threads that run tasks and the parts of `invoke for` wait for more work in its code,
+// so unloading it then would pull that code away from under them. Unloading it
+// afterwards only lets go of the handle.
+private void hkl_library_pin() {
+    if !hkl_cell_replace(ref hkl_library_pinning, 1, 2) {
+        return;
+    }
+    // Any address inside the library names it.
+    ptr<uint8> inside = str_start("hkl");
+    if on_windows() {
+        mut int handle = 0;
+        // 1: kept until the program ends, 4: found by an address in it.
+        unsafe {
+            win_module_handle(5, copy inside, (borrow handle) as ptr<uint8>);
+        }
+    } else {
+        // What `dladdr` says: the path of the file first.
+        mut int[4] info = [0; 4];
+        unsafe {
+            if hkl_dladdr(copy inside, (borrow info) as ptr<uint8>) != 0 && info[0] != 0 {
+                // Loaded at once, and never unloaded.
+                int32 flags = if on_macos() { 130; } else { 4098; };
+                hkl_dlopen(info[0] as ptr<uint8>, copy flags);
+            }
         }
     }
 }
@@ -1889,6 +1968,9 @@ void hkl_group_start(ref Group tasks, copy function<void(copy ptr<uint8>)> work,
 // a thread that runs tasks, `hkl_task_run(given)`, or a thread of the crew of
 // `invoke for`, `hkl_crew_run(given)`. What it gives back names the thread.
 private ptr<uint8> hkl_thread_start(copy bool for_crew, copy ptr<uint8> given, copy uint64 stack_bytes) {
+    if hkl_cell_load(ref hkl_library_pinning) == 1 {
+        hkl_library_pin();
+    }
     mut ptr<uint8> thread = 0 as ptr<uint8>;
     if on_windows() {
         // With this flag the size is how far the stack can grow, not what it starts with.

@@ -1,0 +1,204 @@
+// `std::library`: dynamic libraries that a program loads while it runs, and the
+// functions and data found in them.
+//
+//     Library math = Library::open("mathlib")?;              // mathlib.dll, libmathlib.so, libmathlib.dylib
+//     extern function<int32(copy int32)>? triple = unsafe { (ref math).find_function("triple"); };
+//
+// A library is opened by its path, or by a plain name that is turned into the name of
+// its file on this system (`library_file_name`) and looked for where the system looks
+// for libraries. It is closed when the `Library` dies.
+//
+// What is found in a library cannot be checked: the compiler does not know the
+// function's parameters, or what the data is. So finding is `unsafe`. A function or
+// data that was found belongs to the library: after the `Library` dies it must not be
+// used any more. Nothing checks that either; it is part of what the `unsafe` around
+// the finding promises.
+
+import std::list;
+import std::string;
+import std::text;
+
+private extern "C" {
+    // Windows.
+    ptr<uint8> library_load_windows(copy ptr<uint16> path) as "LoadLibraryW";
+    ptr<uint8> library_find_windows(copy ptr<uint8> library, copy ptr<uint8> name) as "GetProcAddress";
+    int32 library_free_windows(copy ptr<uint8> library) as "FreeLibrary";
+    uint32 library_last_error() as "GetLastError";
+    uint32 library_message_windows(copy uint32 flags, copy ptr<uint8> source, copy uint32 message, copy uint32 language, copy ptr<uint16> buffer, copy uint32 size, copy ptr<uint8> arguments) as "FormatMessageW";
+    // The others.
+    ptr<uint8> library_open(copy ptr<uint8> path, copy int32 flags) as "dlopen";
+    ptr<uint8> library_symbol(copy ptr<uint8> library, copy ptr<uint8> name) as "dlsym";
+    int32 library_close(copy ptr<uint8> library) as "dlclose";
+    ptr<uint8> library_error_text() as "dlerror";
+    uint64 library_text_length(copy ptr<uint8> text) as "strlen";
+}
+
+// Why a library could not be opened, in the words of the system: what `dlerror`
+// says, or on Windows the file and what `FormatMessage` says about `GetLastError`.
+public type LibraryError {
+    public String message;
+}
+
+extend LibraryError with Show {
+    void show(ref self, borrow String out) {
+        (borrow out).push_str(ref self.message);
+    }
+}
+
+// `?` in a function that fails with the built-in `Error` passes on `NotFound`.
+extend Error with From<LibraryError> {
+    Error from(move LibraryError wrong) {
+        return Error::NotFound;
+    }
+}
+
+// A dynamic library that is open. It is closed when the value dies.
+public type Library {
+    // What the system gave.
+    private ptr<uint8> handle;
+}
+
+// The name of the file of the library `name` on this system: `name.dll` on Windows,
+// `libname.dylib` on macOS and `libname.so` elsewhere.
+public String library_file_name(ref str name) {
+    if on_windows() {
+        return format "{name}.dll";
+    }
+    if on_macos() {
+        return format "lib{name}.dylib";
+    }
+    return format "lib{name}.so";
+}
+
+// Whether a text is a plain name of a library, without a directory and without an
+// ending: `mathlib`, not `./mathlib.dll`.
+private bool is_plain_name(ref str name) {
+    for (int i in 0..(ref name).len()) {
+        uint8 b = (ref name).byte(copy i);
+        if b == '/' || b == '\\' || b == '.' {
+            return false;
+        }
+    }
+    return (ref name).len() > 0;
+}
+
+// What the system said about the last call that failed on Windows.
+private String windows_message() {
+    uint32 code = unsafe { library_last_error(); };
+    mut uint16[512] buffer = [0; 512];
+    // From the system (0x1000), without filling in its places (0x200).
+    uint32 count = unsafe { library_message_windows(4608, null<uint8>, copy code, 0, (borrow buffer[0]) as ptr<uint16>, 512, null<uint8>); };
+    if count == 0 {
+        return format "the error {code} of Windows";
+    }
+    switch by from_utf16(ref buffer[0..(count as int)]) {
+        ok text => { return new String(ref trim(ref text)); }
+        error why => {}
+    }
+    return format "the error {code} of Windows";
+}
+
+// Why the file of a library could not be opened, in the words of the system.
+private String open_failure(ref str file) {
+    if on_windows() {
+        String why = windows_message();
+        return format "{file}: {why}";
+    } else {
+        ptr<uint8> text = unsafe { library_error_text(); };
+        if (text as int) == 0 {
+            return format "{file}: the library could not be loaded";
+        }
+        int length = unsafe { library_text_length(copy text) as int; };
+        return new String(unsafe { str_from(copy text, copy length); });
+    }
+}
+
+// Opens the file of a library as the system does; a null pointer if it cannot.
+private ptr<uint8> open_file(ref str file) {
+    if on_windows() {
+        mut List<uint16> wide = to_utf16(ref file);
+        (borrow wide).push(0);
+        return unsafe { library_load_windows((ref wide[0]) as ptr<uint16>); };
+    } else {
+        ptr<uint8> name = hkl_c_string(ref file);
+        // All at once (2), and for this library only, not for those loaded after it.
+        ptr<uint8> handle = unsafe { library_open(copy name, 2); };
+        unsafe { hkl_c_string_free(copy name); }
+        return handle;
+    }
+}
+
+extend Library {
+    // Opens a library: the file at `path`, or, for a plain name like `mathlib`, the
+    // file `library_file_name` gives, where the system looks for libraries. Its
+    // functions are found right away. Fails with what the system says.
+    public Library!LibraryError open(ref str path) {
+        mut String file = new String(ref path);
+        if is_plain_name(ref path) {
+            file = library_file_name(ref path);
+        }
+        ptr<uint8> handle = open_file(ref file);
+        if (handle as int) == 0 {
+            return new LibraryError(open_failure(ref file));
+        }
+        return Library { handle = copy handle; };
+    }
+
+    // The address of a name of the library, or a null pointer.
+    private ptr<uint8> address_of(ref self, ref str name) {
+        ptr<uint8> c_name = hkl_c_string(ref name);
+        mut ptr<uint8> found = null<uint8>;
+        if on_windows() {
+            found = unsafe { library_find_windows(copy self.handle, copy c_name); };
+        } else {
+            found = unsafe { library_symbol(copy self.handle, copy c_name); };
+        }
+        unsafe { hkl_c_string_free(copy c_name); }
+        return found;
+    }
+
+    // The function of the library with the name `name` in C, or `none` if it has
+    // none. The type it is given decides how it is called, and nothing checks that the
+    // library's function takes and gives that: so this is `unsafe`, as calling it is.
+    // It must not be called after the `Library` is gone.
+    public unsafe ExternFunction<F>? find_function<F>(ref self, ref str name) {
+        ptr<uint8> found = (ref self).address_of(ref name);
+        if (found as int) == 0 {
+            return none;
+        }
+        return found as ExternFunction<F>;
+    }
+
+    // Where the data of the library with the name `name` in C is, or `none` if it has
+    // none: a variable of C that the library exports. What is there is not known, so
+    // this is `unsafe`. The place is gone with the `Library`.
+    public unsafe ptr<uint8>? find_data(ref self, ref str name) {
+        ptr<uint8> found = (ref self).address_of(ref name);
+        if (found as int) == 0 {
+            return none;
+        }
+        return found;
+    }
+}
+
+extend Library with Drop {
+    void drop(borrow self) {
+        if (self.handle as int) == 0 {
+            return;
+        }
+        if on_windows() {
+            unsafe { library_free_windows(copy self.handle); }
+        } else {
+            unsafe { library_close(copy self.handle); }
+        }
+        self.handle = null<uint8>;
+    }
+}
+
+// A library may be handed to another task, and used by several at once: the system
+// loads and finds things for any thread.
+unsafe extend Library with Send {
+}
+
+unsafe extend Library with Share {
+}
