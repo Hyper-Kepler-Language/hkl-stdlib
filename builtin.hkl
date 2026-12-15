@@ -102,6 +102,8 @@ public int size_for<T>(copy int count) {
 // used with a real type, as the copy rule is; nothing of them runs.
 // `hkl_refers_to_nothing::<T>()`: a `T` is no reference, slice, `str`, function value
 // or value of an interface, and has none in it, so it can be kept past the call.
+// `hkl_cell_value::<T>()`: the same for a `T` that is put in a `Cell`, with a message
+// of its own.
 // `hkl_numbers_only::<T>()`: a `T` is numbers side by side, with no bytes between
 // them or after them, so every byte is written when one is made and every pattern of
 // bytes is one. A program's own type that says `with Number` is not one, unless it is
@@ -110,6 +112,9 @@ void hkl_refers_to_nothing<T>() {
 }
 
 void hkl_numbers_only<T>() {
+}
+
+void hkl_cell_value<T>() {
 }
 
 // `first * second` and `first + second` of two sizes, which are never negative. Like
@@ -1463,13 +1468,16 @@ public interface Zero {
 
 // The one type whose value can be changed through a `ref`. Everything that tasks
 // change together is built on it. A cell itself is not safe to share: what makes a
-// change safe is the lock or the atomic number around it.
+// change safe is the lock or the atomic number around it. What it holds refers to
+// nothing: the borrow checker does not follow a change through a `ref`, so a view put
+// in a cell could outlive what it views, also through another owner of the cell.
 public type Cell<T> {
     private T value;
 }
 
 extend<T> Cell<T> {
     public Cell<T> new(move T value) {
+        hkl_cell_value::<T>();
         return Cell<T> { value = move value; };
     }
 
@@ -1480,6 +1488,7 @@ extend<T> Cell<T> {
 
     // Puts a new value in and hands back the one that was there.
     public T swap(ref self, move T value) {
+        hkl_cell_value::<T>();
         ptr<T> at = (ref self.value) as ptr<T>;
         unsafe {
             T before = move at[0];
@@ -2467,10 +2476,20 @@ unsafe extend<F> ExternFunction<F> with Share {
 }
 
 // The code of an `extern function<...>` that is called: it stops the program if
-// there is none.
-private ptr<uint8> hkl_extern_code(copy ptr<uint8> code) {
+// there is none. `name` is the variable or the field that was called, or empty.
+private ptr<uint8> hkl_extern_code(copy ptr<uint8> code, ref str name) {
     if code as uint64 == 0 {
-        hkl_stop("an `extern function` that is null was called");
+        if str_length(ref name) == 0 {
+            hkl_stop("an `extern function` that is null was called");
+        }
+        hkl_cell_store(ref hkl_stopped, 1);
+        str said = "hkl: an `extern function` that is null was called: `";
+        hkl_err(str_start(ref said), str_length(ref said));
+        hkl_err(str_start(ref name), str_length(ref name));
+        hkl_err(str_start("`\n"), 2);
+        unsafe {
+            exit(101);
+        }
     }
     return code;
 }
