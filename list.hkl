@@ -311,13 +311,15 @@ extend<T> List<T> with Growable<T> {
         }
         int needed = hkl_size_add(copy self.len, copy additional);
         if needed > self.cap {
-            mut int wanted = if self.cap == 0 { 4; } else { copy self.cap; };
-            // Doubling, as long as that does not go past what is needed.
-            while wanted < needed && wanted <= needed / 2 {
-                wanted = wanted * 2;
-            }
+            // At least twice the block there is: a list that grows by a little at a
+            // time moves its elements only now and then. Room for exactly what is
+            // needed after every step would move all of them every time.
+            mut int wanted = hkl_size_mul(copy self.cap, 2);
             if wanted < needed {
                 wanted = copy needed;
+            }
+            if wanted < 4 {
+                wanted = 4;
             }
             (borrow self).resize_block(copy wanted);
         }
@@ -365,6 +367,20 @@ extend<T: Number> List<T> {
             list.len = copy count;
         }
         return list;
+    }
+
+    // Adds `count` numbers that lie side by side from `from` at the end, with one move
+    // of their bytes. Only the standard library sees it (`String` adds a text with it):
+    // nothing checks that the numbers are there.
+    void push_from(borrow self, copy ptr<uint8> from, copy int count) {
+        if count <= 0 {
+            return;
+        }
+        (borrow self).reserve(copy count);
+        unsafe {
+            list_move_bytes(list_place(copy self.data, copy self.len), copy from, (count * size_of::<T>()) as uint64);
+        }
+        self.len += count;
     }
 }
 

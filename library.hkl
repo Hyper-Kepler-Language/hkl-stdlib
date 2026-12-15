@@ -161,12 +161,12 @@ extend Library {
     // none. The type it is given decides how it is called, and nothing checks that the
     // library's function takes and gives that: so this is `unsafe`, as calling it is.
     // It must not be called after the `Library` is gone.
-    public unsafe ExternFunction<F>? find_function<F>(ref self, ref str name) {
+    public unsafe extern function<F>? find_function<F>(ref self, ref str name) {
         ptr<uint8> found = (ref self).address_of(ref name);
         if (found as int) == 0 {
             return none;
         }
-        return found as ExternFunction<F>;
+        return found as extern function<F>;
     }
 
     // Where the data of the library with the name `name` in C is, or `none` if it has

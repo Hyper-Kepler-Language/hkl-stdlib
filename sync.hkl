@@ -11,6 +11,31 @@ public bool cancelled() {
     return hkl_cancelled();
 }
 
+// ----- one task at a time -----
+
+// A part that takes `Share` away and nothing else. A type with a field of it can be
+// sent to another task, with all it owns, but not shared between tasks: one task at
+// a time uses it. It has no size and holds nothing, not even a `Cell`.
+//
+//     type Device { Unshared one_task; int handle; }
+//     Device device = new Device(new Unshared(), 7);
+public type Unshared {
+    private ptr<uint8>[0] nothing;
+}
+
+extend Unshared {
+    public Unshared new() {
+        return Unshared { };
+    }
+}
+
+extend Unshared with Zero {
+}
+
+// A `ptr` takes away `Send` as well; there is nothing behind this one.
+unsafe extend Unshared with Send {
+}
+
 // ----- atomic numbers -----
 
 // A whole number that several tasks read and change at once. Every change happens
