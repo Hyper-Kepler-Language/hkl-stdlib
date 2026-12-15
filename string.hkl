@@ -46,11 +46,8 @@ extend String {
     }
 
     public void push_str(borrow self, ref str text) {
-        int count = (ref text).len();
-        (borrow self.bytes).reserve(copy count);
-        for (int i in 0..count) {
-            (borrow self.bytes).push((ref text).byte(copy i));
-        }
+        // The bytes are moved as one block.
+        (borrow self.bytes).push_from(str_start(ref text), (ref text).len());
     }
 
     // An empty text with room for `bytes` bytes before it has to grow.
