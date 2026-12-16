@@ -50,6 +50,17 @@ extend String {
         (borrow self.bytes).push_from(str_start(ref text), (ref text).len());
     }
 
+    // Adds bytes as they are, as `push_byte` adds one: what comes from a file, the
+    // network or C, already written as UTF-8. Nothing checks that they are; where
+    // that is not known, `String::from_bytes` checks and `from_bytes_lossy` mends.
+    // The bytes are moved as one block.
+    public void push_bytes(borrow self, ref uint8[] bytes) {
+        int count = (ref bytes).len();
+        if count > 0 {
+            (borrow self.bytes).push_from((ref bytes[0]) as ptr<uint8>, copy count);
+        }
+    }
+
     // An empty text with room for `bytes` bytes before it has to grow.
     public String with_capacity(copy int bytes) {
         return String { bytes = List<uint8>::with_capacity(copy bytes); };

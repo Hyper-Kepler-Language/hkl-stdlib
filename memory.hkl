@@ -422,7 +422,8 @@ private uint64[zero_words] memory_zeros = [0; zero_words];
 // that can be copied, so nothing is owned twice; both are checked where it is called.
 public T zeroed<T: Zero>() {
     int size = size_of::<T>();
-    if size <= zero_words * 8 {
+    // The zeros are aligned to 8: a type aligned to more is made in memory of its own.
+    if size <= zero_words * 8 && align_of::<T>() <= 8 {
         ptr<T> place = (ref memory_zeros) as ptr<T>;
         return unsafe { copy place[0]; };
     }
@@ -572,8 +573,8 @@ private type AlignProbe<T> {
 }
 
 // The alignment of a `T`: a `T` is kept at an address that is a multiple of it. 1, 2,
-// 4 or 8; a type has the largest alignment of its fields. It is worked out when the
-// program is compiled.
+// 4, 8 or 16; a type has the largest alignment of its fields, or what `pack` and
+// `align` make it. It is worked out when the program is compiled.
 public int align_of<T>() {
     return size_of::<AlignProbe<T>>() - size_of::<T>();
 }

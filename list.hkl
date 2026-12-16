@@ -30,6 +30,26 @@ extend<T> List<T> {
         return List<T> { data = 0 as ptr<T>; len = 0; cap = 0; };
     }
 
+    // A list of the values written out in an array, in their order: `List::of([1, 2,
+    // 3])`. Like any array, the array takes a variable that owns something with `move`
+    // (`List::of([move first, move second])`); the elements are moved into the list
+    // as one block, and the list owns them from then on. It allocates once, room for
+    // just these elements.
+    public List<T> of<const int count>(move T[count] values) {
+        mut List<T> list = List<T>::with_capacity(copy count);
+        if count > 0 {
+            // The array goes into the memory of the list as it is: writing through a
+            // pointer releases nothing, and the array is moved away, so nothing is
+            // released twice.
+            unsafe {
+                ptr<T[count]> place = list.data as ptr<T[count]>;
+                place[0] = move values;
+            }
+            list.len = copy count;
+        }
+        return list;
+    }
+
     // An empty list with room for `capacity` elements.
     public List<T> with_capacity(copy int capacity) {
         mut List<T> list = new List<T>();

@@ -2371,9 +2371,10 @@ private ptr<uint8> hkl_done_place() {
 }
 
 // Room for the result of a task that is waited for by its handle: a mark that says
-// whether the result is there, and after it `size` bytes for the result.
+// whether the result is there, and 16 bytes after its start `size` bytes for the
+// result, where a result that is aligned to 16 can be.
 ptr<uint8> hkl_task_block(copy int size) {
-    ptr<uint8> block = hkl_alloc(8 + size);
+    ptr<uint8> block = hkl_alloc(16 + size);
     unsafe { atomic_store(block as ptr<int>, 0); }
     return block;
 }
@@ -2411,7 +2412,7 @@ extend<T> Task<T> {
         }
         self.block = 0 as ptr<uint8>;
         hkl_task_wait(copy block);
-        ptr<T> at = ((block as int) + 8) as ptr<T>;
+        ptr<T> at = ((block as int) + 16) as ptr<T>;
         unsafe {
             T result = move at[0];
             hkl_dealloc(copy block);
@@ -2427,7 +2428,7 @@ extend<T> Task<T> with Drop {
             return;
         }
         hkl_task_wait(copy self.block);
-        ptr<T> at = ((self.block as int) + 8) as ptr<T>;
+        ptr<T> at = ((self.block as int) + 16) as ptr<T>;
         unsafe {
             T result = move at[0];
         }
