@@ -8,6 +8,7 @@
 // (`borrow Reader`, compiled once). A `BufferedReader` reads from any reader in large
 // pieces and hands out lines; a `BufferedWriter` collects small writes into large ones.
 
+import std::container;
 import std::list;
 import std::string;
 import std::sync;

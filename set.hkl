@@ -6,6 +6,7 @@
 // element as quickly.
 
 import std::container;
+public import std::container::{Associative, Container, Contiguous, Growable, Iterator, Lookup, Sequence};
 import std::list;
 import std::map;
 import std::string;
