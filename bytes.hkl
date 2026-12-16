@@ -7,6 +7,7 @@
 // a `Reader` and a `Writer` of `std::io`, so what works on a file works on it too.
 
 import std::container;
+public import std::container::{Associative, Container, Contiguous, Growable, Iterator, Lookup, Sequence};
 import std::io;
 import std::list;
 import std::string;

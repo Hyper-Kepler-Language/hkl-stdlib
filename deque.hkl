@@ -7,6 +7,7 @@
 // of memory, so they are not always side by side, and there is no slice of them.
 
 import std::container;
+public import std::container::{Associative, Container, Contiguous, Growable, Iterator, Lookup, Sequence};
 import std::string;
 
 public type Deque<T> {

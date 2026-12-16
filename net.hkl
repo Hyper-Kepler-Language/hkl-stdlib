@@ -14,6 +14,7 @@
 // Every socket is one that does not wait in the system itself: a call that cannot be
 // done right away comes back, and the task then waits with `poll` until it can.
 
+import std::container;
 import std::io;
 import std::list;
 import std::string;

@@ -2,6 +2,7 @@
 // `std::container`).
 
 import std::container;
+public import std::container::{Associative, Container, Contiguous, Growable, Iterator, Lookup, Sequence};
 import std::list;
 
 // Owned UTF-8 text.
