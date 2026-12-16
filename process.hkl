@@ -12,14 +12,15 @@ import std::io;
 import std::list;
 import std::map;
 import std::string;
+import std::text;
 
 private extern "C" {
-    int32 system(copy ptr<uint8> command);
-    ptr<uint8> process_copy(copy ptr<uint8> to, copy ptr<uint8> from, copy uint64 count) as "memcpy";
-    uint64 process_text_length(copy ptr<uint8> text) as "strlen";
+    // On Windows the command is in UTF-16, as `wide` makes it.
+    int32 process_system(copy ptr<uint8> command) as "system" windows "_wsystem";
 
-    // Windows only.
-    int32 win_create_process(copy ptr<uint8> program, copy ptr<uint8> line, copy ptr<uint8> process_rights, copy ptr<uint8> thread_rights, copy int32 inherit, copy uint32 flags, copy ptr<uint8> environment, copy ptr<uint8> directory, copy ptr<uint8> start, copy ptr<uint8> made) as "CreateProcessA";
+    // Windows only. Texts are given in UTF-16: the functions that take bytes read them
+    // in the code page of the system, and not as UTF-8.
+    int32 win_create_process(copy ptr<uint16> program, copy ptr<uint16> line, copy ptr<uint8> process_rights, copy ptr<uint8> thread_rights, copy int32 inherit, copy uint32 flags, copy ptr<uint16> environment, copy ptr<uint16> directory, copy ptr<uint8> start, copy ptr<uint8> made) as "CreateProcessW";
     int32 win_create_pipe(copy ptr<int> read_end, copy ptr<int> write_end, copy ptr<uint8> rights, copy uint32 size) as "CreatePipe";
     int32 win_handle_information(copy int handle, copy uint32 mask, copy uint32 flags) as "SetHandleInformation";
     int win_standard_handle(copy uint32 which) as "GetStdHandle";
@@ -31,8 +32,8 @@ private extern "C" {
     int32 win_exit_code(copy int handle, copy ptr<uint32> code) as "GetExitCodeProcess";
     int32 win_terminate(copy int handle, copy uint32 code) as "TerminateProcess";
     uint32 win_last_error() as "GetLastError";
-    ptr<uint8> win_environment() as "GetEnvironmentStringsA";
-    int32 win_free_environment(copy ptr<uint8> block) as "FreeEnvironmentStringsA";
+    ptr<uint16> win_environment() as "GetEnvironmentStringsW";
+    int32 win_free_environment(copy ptr<uint16> block) as "FreeEnvironmentStringsW";
 
     // The others.
     int32 posix_fork() as "fork";
@@ -63,11 +64,17 @@ public void exit(copy int code) {
 
 // Runs a command the way a shell would, waits for it, and gives its exit code.
 public int run(ref str command) {
-    ptr<uint8> line = hkl_c_string(ref command);
     // What this program wrote so far comes before what the command writes.
     hkl_flush();
-    int32 result = unsafe { system(copy line); };
-    unsafe { hkl_c_string_free(copy line); }
+    mut int32 result = 0;
+    if on_windows() {
+        List<uint16> line = wide(ref command);
+        result = unsafe { process_system(((ref line[0]) as ptr<uint16>) as ptr<uint8>); };
+    } else {
+        ptr<uint8> line = hkl_c_string(ref command);
+        result = unsafe { process_system(copy line); };
+        unsafe { hkl_c_string_free(copy line); }
+    }
     int status = result as int;
     // Windows answers with the exit code itself. Elsewhere the answer holds it in
     // its second byte, and in the first the signal that ended the command, if one
@@ -88,6 +95,13 @@ private int exit_code_of(copy int status) {
 }
 
 // ----- raw memory and errors -----
+
+// A text as the functions of Windows take it: UTF-16, with a zero at the end.
+private List<uint16> wide(ref str text) {
+    mut List<uint16> out = to_utf16(ref text);
+    (borrow out).push(0);
+    return out;
+}
 
 private ptr<uint8> process_at(copy ptr<uint8> data, copy int offset) {
     return ((data as int) + offset) as ptr<uint8>;
@@ -608,55 +622,55 @@ private void quote_windows(borrow String line, ref str argument) {
     (borrow line).push_byte('"');
 }
 
-// The environment of this program with the variables of the command put in: every
-// `name=value` followed by a zero byte, and one more zero byte at the end. To be
-// given back with `hkl_mem_free`.
-private ptr<uint8> environment_windows(ref Command command) {
+// The environment of this program with the variables of the command put in, in
+// UTF-16: every `name=value` followed by a zero, and one more zero at the end.
+private List<uint16> environment_windows(ref Command command) {
+    mut List<uint16> block = new List<uint16>();
     if on_windows() {
-        mut String block = new String("");
-        ptr<uint8> mine = unsafe { win_environment(); };
+        ptr<uint16> mine = unsafe { win_environment(); };
         if (mine as int) != 0 {
-            mut ptr<uint8> at = copy mine;
-            while unsafe { at[0] != 0; } {
-                int length = unsafe { process_text_length(copy at) as int; };
-                str entry = unsafe { str_from(copy at, copy length); };
-                // The name ends at the first `=` that is not the very first byte.
-                mut int equals = 1;
-                while equals < length && (ref entry).byte(copy equals) != '=' {
+            mut int at = 0;
+            while unsafe { mine[at] != 0; } {
+                mut int end = copy at;
+                while unsafe { mine[end] != 0; } {
+                    end += 1;
+                }
+                // The name ends at the first `=` (61) that is not the very first one.
+                mut int equals = at + 1;
+                while equals < end && unsafe { mine[equals] != 61; } {
                     equals += 1;
                 }
+                uint16[] name = unsafe { slice_of::<uint16>(((mine as int) + at * 2) as ptr<uint16>, equals - at); };
+                String name_text = from_utf16_lossy(ref name);
                 mut bool replaced = false;
                 for (int i in 0..(ref command.names).len()) {
-                    if same_name_windows(entry[0..equals], ref command.names[i]) {
+                    if same_name_windows((ref name_text).as_str(), ref command.names[i]) {
                         replaced = true;
                     }
                 }
+                // Kept as it is, also where it is not valid UTF-16.
                 if !replaced {
-                    (borrow block).push_str(ref entry);
-                    (borrow block).push_byte(0);
+                    for (int k in at..end) {
+                        (borrow block).push(unsafe { copy mine[k]; });
+                    }
+                    (borrow block).push(0);
                 }
-                at = process_at(copy at, length + 1);
+                at = end + 1;
             }
             unsafe {
                 win_free_environment(copy mine);
             }
         }
         for (int i in 0..(ref command.names).len()) {
-            (borrow block).push_str(ref command.names[i]);
-            (borrow block).push_byte('=');
-            (borrow block).push_str(ref command.values[i]);
-            (borrow block).push_byte(0);
+            String entry = format "{command.names[i]}={command.values[i]}";
+            for (uint16 unit in ref to_utf16(ref entry)) {
+                (borrow block).push(copy unit);
+            }
+            (borrow block).push(0);
         }
-        (borrow block).push_byte(0);
-        int size = (ref block).len();
-        ptr<uint8> copied = unsafe { hkl_mem_alloc(size + 1); };
-        unsafe {
-            process_copy(copy copied, str_start(ref block), size as uint64);
-            copied[size] = 0;
-        }
-        return copied;
+        (borrow block).push(0);
     }
-    return 0 as ptr<uint8>;
+    return block;
 }
 
 // Whether two names of variables are the same on Windows, where upper and lower
@@ -779,29 +793,30 @@ private Process! start_windows(ref Command command) {
         put64(copy start, 96, copy error.theirs);
         // What comes back: the process and its first thread, 8 bytes each, then numbers.
         ptr<uint8> made = zeroed(24);
-        ptr<uint8> c_line = hkl_c_string(ref line);
-        mut ptr<uint8> c_directory = 0 as ptr<uint8>;
+        // Windows may change the line, so it is a copy of its own.
+        mut List<uint16> wide_line = wide(ref line);
+        List<uint16> wide_directory = wide(ref command.directory);
+        mut ptr<uint16> c_directory = null<uint16>;
         if (ref command.directory).len() > 0 {
-            c_directory = hkl_c_string(ref command.directory);
+            c_directory = (ref wide_directory[0]) as ptr<uint16>;
         }
-        mut ptr<uint8> environment = 0 as ptr<uint8>;
+        // Without variables of its own the program gets the environment as it is.
+        mut List<uint16> environment = new List<uint16>();
+        mut ptr<uint16> c_environment = null<uint16>;
+        // 1024: the environment is in UTF-16.
+        mut uint32 flags = 0;
         if (ref command.names).len() > 0 {
             environment = environment_windows(ref command);
+            c_environment = (ref environment[0]) as ptr<uint16>;
+            flags = 1024;
         }
-        int32 worked = unsafe { win_create_process(0 as ptr<uint8>, copy c_line, 0 as ptr<uint8>, 0 as ptr<uint8>, 1, 0, copy environment, copy c_directory, copy start, copy made); };
+        int32 worked = unsafe { win_create_process(null<uint16>, (borrow wide_line[0]) as ptr<uint16>, null<uint8>, null<uint8>, 1, copy flags, copy c_environment, copy c_directory, copy start, copy made); };
         mut int failure = 0;
         if worked == 0 {
             failure = unsafe { win_last_error(); } as int;
         }
         int process = get64(copy made, 0);
         int thread = get64(copy made, 8);
-        unsafe { hkl_c_string_free(copy c_line); }
-        if (c_directory as int) != 0 {
-            unsafe { hkl_c_string_free(copy c_directory); }
-        }
-        if (environment as int) != 0 {
-            unsafe { hkl_mem_free(copy environment); }
-        }
         unsafe { hkl_mem_free(copy start); }
         unsafe { hkl_mem_free(copy made); }
         unsafe { hkl_mem_free(copy rights); }

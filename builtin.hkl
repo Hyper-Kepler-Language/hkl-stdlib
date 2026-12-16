@@ -54,6 +54,8 @@ private extern "C" {
     int32 win_module_handle(copy uint32 flags, copy ptr<uint8> address, copy ptr<uint8> module) as "GetModuleHandleExW";
     int32 hkl_dladdr(copy ptr<uint8> address, copy ptr<uint8> info) as "dladdr";
     ptr<uint8> hkl_dlopen(copy ptr<uint8> path, copy int32 flags) as "dlopen";
+    // The command line of the program on Windows, in UTF-16.
+    ptr<uint16> win_command_line() as "GetCommandLineW";
 }
 
 // Stops the program with a message. The program also says where the `panic` is
@@ -1336,13 +1338,18 @@ private ptr<str> hkl_arg_list() {
         return known as ptr<str>;
     }
     int argc = hkl_arg_count();
-    ptr<ptr<uint8>> argv = hkl_cell_load(ref hkl_argv) as ptr<ptr<uint8>>;
-    int count = if argc > 0 { argc; } else { 1; };
-    ptr<str> texts = unsafe { malloc((count * size_of::<str>()) as uint64); } as ptr<str>;
-    for (int i in 0..argc) {
-        unsafe {
-            ptr<uint8> word = copy argv[i];
-            texts[i] = str_from(copy word, strlen(copy word) as int);
+    mut ptr<str> texts = null<str>;
+    if on_windows() && argc > 0 {
+        texts = hkl_windows_args();
+    } else {
+        ptr<ptr<uint8>> argv = hkl_cell_load(ref hkl_argv) as ptr<ptr<uint8>>;
+        int count = if argc > 0 { argc; } else { 1; };
+        texts = unsafe { malloc((count * size_of::<str>()) as uint64); } as ptr<str>;
+        for (int i in 0..argc) {
+            unsafe {
+                ptr<uint8> word = copy argv[i];
+                texts[i] = str_from(copy word, strlen(copy word) as int);
+            }
         }
     }
     // Two tasks may get here together: the list of the first one stays.
@@ -1352,6 +1359,164 @@ private ptr<str> hkl_arg_list() {
         }
     }
     return hkl_cell_load(ref hkl_arg_texts) as ptr<str>;
+}
+
+// The words of the command line on Windows, in UTF-8: what `main` gets there is in the
+// code page of the system. They are split as the C library of Windows splits them for
+// `main`, and `hkl_arg_count` is set to how many there are.
+private ptr<str> hkl_windows_args() {
+    ptr<uint16> line = unsafe { win_command_line(); };
+    mut int length = 0;
+    while unsafe { line[length] != 0; } {
+        length += 1;
+    }
+    // No word is longer than the line, and there are no more words than numbers in
+    // it. A number of UTF-16 takes at most 3 bytes of UTF-8.
+    ptr<uint16> word = unsafe { malloc(((length + 1) * 2) as uint64); } as ptr<uint16>;
+    ptr<uint8> bytes = unsafe { malloc((length * 3 + 1) as uint64); };
+    ptr<str> texts = unsafe { malloc(((length + 1) * size_of::<str>()) as uint64); } as ptr<str>;
+    if (word as int) == 0 || (bytes as int) == 0 || (texts as int) == 0 {
+        hkl_stop("out of memory");
+    }
+    mut int used = 0;
+    mut int words = 0;
+    // The program: everything up to a blank outside of quotes, without the quotes.
+    mut int at = 0;
+    mut int filled = 0;
+    mut bool quoted = false;
+    while true {
+        uint16 c = unsafe { copy line[at]; };
+        if c == 0 || (!quoted && (c == 32 || c == 9)) {
+            break;
+        }
+        at += 1;
+        if c == 34 {
+            quoted = !quoted;
+        } else {
+            unsafe {
+                word[filled] = copy c;
+            }
+            filled += 1;
+        }
+    }
+    ptr<uint8> first = ((bytes as int) + used) as ptr<uint8>;
+    int first_size = hkl_utf16_to_utf8(copy word, copy filled, copy first);
+    unsafe {
+        texts[words] = str_from(copy first, copy first_size);
+    }
+    used += first_size;
+    words += 1;
+    // The others: 2n backslashes before a quote are n backslashes and the quote opens
+    // or closes, 2n + 1 are n and a quote; two quotes inside quotes are one quote.
+    // Other backslashes are themselves.
+    quoted = false;
+    while true {
+        while unsafe { line[at] == 32 || line[at] == 9; } {
+            at += 1;
+        }
+        if unsafe { line[at] == 0; } {
+            break;
+        }
+        filled = 0;
+        while true {
+            mut bool keep = true;
+            mut int slashes = 0;
+            while unsafe { line[at] == 92; } {
+                at += 1;
+                slashes += 1;
+            }
+            if unsafe { line[at] == 34; } {
+                if slashes % 2 == 0 {
+                    if quoted && unsafe { line[at + 1] == 34; } {
+                        at += 1;
+                    } else {
+                        keep = false;
+                        quoted = !quoted;
+                    }
+                }
+                slashes = slashes / 2;
+            }
+            for (int k in 0..slashes) {
+                unsafe {
+                    word[filled] = 92;
+                }
+                filled += 1;
+            }
+            uint16 c = unsafe { copy line[at]; };
+            if c == 0 || (!quoted && (c == 32 || c == 9)) {
+                break;
+            }
+            if keep {
+                unsafe {
+                    word[filled] = copy c;
+                }
+                filled += 1;
+            }
+            at += 1;
+        }
+        ptr<uint8> start = ((bytes as int) + used) as ptr<uint8>;
+        int size = hkl_utf16_to_utf8(copy word, copy filled, copy start);
+        unsafe {
+            texts[words] = str_from(copy start, copy size);
+        }
+        used += size;
+        words += 1;
+    }
+    unsafe {
+        free(word as ptr<uint8>);
+    }
+    hkl_cell_store(ref hkl_argc, copy words);
+    return texts;
+}
+
+// Writes the `count` numbers of UTF-16 at `from` as UTF-8 to `to`, and gives how many
+// bytes that took. Half of a pair that stands alone becomes U+FFFD.
+private int hkl_utf16_to_utf8(copy ptr<uint16> from, copy int count, copy ptr<uint8> to) {
+    mut int i = 0;
+    mut int size = 0;
+    while i < count {
+        mut int code = unsafe { from[i] as int; };
+        i += 1;
+        if code >= 55296 && code <= 57343 {
+            // 0xD800 to 0xDBFF and 0xDC00 to 0xDFFF right behind it: a pair.
+            mut int second = 0;
+            if code <= 56319 && i < count {
+                second = unsafe { from[i] as int; };
+            }
+            if second >= 56320 && second <= 57343 {
+                code = 65536 + (code - 55296) * 1024 + (second - 56320);
+                i += 1;
+            } else {
+                code = 65533;
+            }
+        }
+        unsafe {
+            if code < 128 {
+                to[size] = code as uint8;
+                size += 1;
+            } else {
+                if code < 2048 {
+                    to[size] = (192 + code / 64) as uint8;
+                    to[size + 1] = (128 + code % 64) as uint8;
+                    size += 2;
+                } else {
+                    if code < 65536 {
+                        to[size] = (224 + code / 4096) as uint8;
+                        to[size + 1] = (128 + code / 64 % 64) as uint8;
+                        to[size + 2] = (128 + code % 64) as uint8;
+                        size += 3;
+                    } else {
+                        to[size] = (240 + code / 262144) as uint8;
+                        to[size + 1] = (128 + code / 4096 % 64) as uint8;
+                        to[size + 2] = (128 + code / 64 % 64) as uint8;
+                        to[size + 3] = (128 + code % 64) as uint8;
+                        size += 4;
+                    }
+                }
+            }
+        }
+    }
+    return size;
 }
 
 // The words the program was started with. The first one is the program itself.
