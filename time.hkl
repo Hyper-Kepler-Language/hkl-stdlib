@@ -9,20 +9,36 @@ import std::string;
 
 private extern "C" {
     int32 time_now(copy ptr<uint8> spec, copy int32 base) as "timespec_get" windows "_timespec64_get";
-    int clock();
-    // A clock that only goes forward: Windows counts in ticks of its own frequency,
-    // the others fill in seconds and nanoseconds.
-    int32 win_counter(copy ptr<int> ticks) as "QueryPerformanceCounter";
-    int32 win_frequency(copy ptr<int> ticks) as "QueryPerformanceFrequency";
-    int32 steady_now(copy int32 clock, copy ptr<uint8> spec) as "clock_gettime";
-    // The time of day where the machine stands, as the parts of a date. Windows takes
-    // the two the other way round.
-    int32 win_local_parts(copy ptr<uint8> parts, copy ptr<int> seconds) as "_localtime64_s";
-    ptr<uint8> local_parts(copy ptr<int> seconds, copy ptr<uint8> parts) as "localtime_r";
-    // Sleeps for seconds and nanoseconds, on the systems that are not Windows.
-    int32 short_sleep(copy ptr<uint8> wanted, copy ptr<uint8> left) as "nanosleep";
-    // Lets another thread run.
-    int32 yield_now() as "sched_yield" windows "SwitchToThread";
+    // Processor time: a `long` of C, which has 32 bits on Windows.
+    when windows { int32 } else { int } clock();
+    when windows {
+        // A clock that only goes forward, in ticks of its own frequency.
+        int32 win_counter(copy ptr<int> ticks) as "QueryPerformanceCounter";
+        int32 win_frequency(copy ptr<int> ticks) as "QueryPerformanceFrequency";
+        // The time of day where the machine stands, as the parts of a date.
+        int32 win_local_parts(copy ptr<uint8> parts, copy ptr<int> seconds) as "_localtime64_s";
+        // Lets another thread run.
+        int32 yield_now() as "SwitchToThread";
+    } else {
+        // A clock that only goes forward, in seconds and nanoseconds.
+        int32 steady_now(copy int32 clock, copy ptr<uint8> spec) as "clock_gettime";
+        // The time of day where the machine stands, as the parts of a date.
+        ptr<uint8> local_parts(copy ptr<int> seconds, copy ptr<uint8> parts) as "localtime_r";
+        // Sleeps for seconds and nanoseconds.
+        int32 short_sleep(copy ptr<uint8> wanted, copy ptr<uint8> left) as "nanosleep";
+    }
+}
+
+when windows {
+    // How many ticks of `clock` make a millisecond: `CLOCKS_PER_SEC` is 1000 here.
+    private const int clock_ticks_per_ms = 1;
+    // How long before its end `pause_for` stops sleeping and looks at the clock, in
+    // nanoseconds: a sleep of Windows is only exact to 16 milliseconds.
+    private const int pause_margin = 16000000;
+} else {
+    // `CLOCKS_PER_SEC` is 1000000.
+    private const int clock_ticks_per_ms = 1000;
+    private const int pause_margin = 2000000;
 }
 
 // Milliseconds since the start of 1970.
@@ -45,8 +61,8 @@ public int now_ns() {
 
 // Nanoseconds on the clock that only goes forward, counted from some moment in the
 // past.
-private int steady_ns() {
-    if on_windows() {
+when windows {
+    private int steady_ns() {
         mut int ticks = 0;
         mut int frequency = 1;
         unsafe {
@@ -56,14 +72,22 @@ private int steady_ns() {
         // In two parts, so that the multiplication cannot overflow.
         return (ticks / frequency) * 1000000000 + ((ticks % frequency) * 1000000000) / frequency;
     }
-    // The number of the clock: `CLOCK_MONOTONIC` is 1 on Linux and 6 on macOS.
-    int32 monotonic = if on_macos() { 6; } else { 1; };
-    // Seconds, then nanoseconds: 64 bits each where this clock exists.
-    mut int[2] spec = [0; 2];
-    unsafe {
-        steady_now(copy monotonic, ((borrow spec) as ptr<int[2]>) as ptr<uint8>);
+} else {
+    private int steady_ns() {
+        // Seconds, then nanoseconds: 64 bits each where this clock exists.
+        mut int[2] spec = [0; 2];
+        unsafe {
+            steady_now(copy monotonic_clock, ((borrow spec) as ptr<int[2]>) as ptr<uint8>);
+        }
+        return spec[0] * 1000000000 + spec[1];
     }
-    return spec[0] * 1000000000 + spec[1];
+}
+
+// The number of the clock `CLOCK_MONOTONIC`.
+when macos {
+    private const int32 monotonic_clock = 6;
+} else when linux {
+    private const int32 monotonic_clock = 1;
 }
 
 // Microseconds on a clock that only goes forward, counted from some moment in the
@@ -76,12 +100,8 @@ public int steady_us() {
 // Milliseconds of processor time this program has used so far. The difference
 // between two calls says how long the work between them took.
 public int cpu_ms() {
-    int ticks = unsafe { clock(); };
-    // Windows counts in milliseconds, in 32 bits; the others in microseconds.
-    if on_windows() {
-        return (ticks as int32) as int;
-    }
-    return ticks / 1000;
+    int ticks = unsafe { clock(); } as int;
+    return ticks / clock_ticks_per_ms;
 }
 
 // Waits for this many milliseconds. A task that is asked to stop while it waits
@@ -103,96 +123,96 @@ public type Duration {
 }
 
 extend Duration {
-    public Duration seconds(copy int count) {
+    public compile Duration seconds(copy int count) {
         return Duration { count = count * 1000000000; };
     }
 
-    public Duration milliseconds(copy int count) {
+    public compile Duration milliseconds(copy int count) {
         return Duration { count = count * 1000000; };
     }
 
-    public Duration microseconds(copy int count) {
+    public compile Duration microseconds(copy int count) {
         return Duration { count = count * 1000; };
     }
 
-    public Duration nanoseconds(copy int count) {
+    public compile Duration nanoseconds(copy int count) {
         return Duration { count = copy count; };
     }
 
     // From seconds with a part behind the point: `Duration::seconds_float(0.25)`.
-    public Duration seconds_float(copy float count) {
+    public compile Duration seconds_float(copy float count) {
         return Duration { count = (count * 1000000000.0) as int; };
     }
 
     // No time at all.
-    public Duration zero() {
+    public compile Duration zero() {
         return Duration { count = 0; };
     }
 
     // The whole length in seconds, with the part behind the point: what a game
     // multiplies its speeds with.
-    public float as_seconds(ref self) {
+    public compile float as_seconds(ref self) {
         return (self.count as float) / 1000000000.0;
     }
 
     // The length in whole seconds, milliseconds, microseconds or nanoseconds; what
     // is left over is cut off.
-    public int whole_seconds(ref self) {
+    public compile int whole_seconds(ref self) {
         return self.count / 1000000000;
     }
 
-    public int whole_milliseconds(ref self) {
+    public compile int whole_milliseconds(ref self) {
         return self.count / 1000000;
     }
 
-    public int whole_microseconds(ref self) {
+    public compile int whole_microseconds(ref self) {
         return self.count / 1000;
     }
 
-    public int whole_nanoseconds(ref self) {
+    public compile int whole_nanoseconds(ref self) {
         return self.count;
     }
 
-    public bool is_zero(ref self) {
+    public compile bool is_zero(ref self) {
         return self.count == 0;
     }
 
-    public bool is_negative(ref self) {
+    public compile bool is_negative(ref self) {
         return self.count < 0;
     }
 
     // This length `factor` times.
-    public Duration times(ref self, copy int factor) {
+    public compile Duration times(ref self, copy int factor) {
         return Duration { count = self.count * factor; };
     }
 
     // This length times a number with a part behind the point: half of it, or a game
     // that runs slower.
-    public Duration scaled(ref self, copy float factor) {
+    public compile Duration scaled(ref self, copy float factor) {
         return Duration { count = ((self.count as float) * factor) as int; };
     }
 }
 
 extend Duration with Add {
-    Duration add(ref self, ref Duration other) {
+    compile Duration add(ref self, ref Duration other) {
         return Duration { count = self.count + other.count; };
     }
 }
 
 extend Duration with Sub {
-    Duration sub(ref self, ref Duration other) {
+    compile Duration sub(ref self, ref Duration other) {
         return Duration { count = self.count - other.count; };
     }
 }
 
 extend Duration with Neg {
-    Duration negate(ref self) {
+    compile Duration negate(ref self) {
         return Duration { count = 0 - self.count; };
     }
 }
 
 extend Duration with Ordered {
-    bool less(ref self, ref Duration other) {
+    compile bool less(ref self, ref Duration other) {
         return self.count < other.count;
     }
 }
@@ -333,8 +353,7 @@ public void! pause_for(copy Duration time) {
         return;
     }
     int until = steady_ns() + wanted;
-    int margin = if on_windows() { 16000000; } else { 2000000; };
-    int rough = (wanted - margin) / 1000000;
+    int rough = (wanted - pause_margin) / 1000000;
     if rough > 0 {
         if !hkl_pause(copy rough) {
             return Error::Cancelled;
@@ -345,28 +364,35 @@ public void! pause_for(copy Duration time) {
         if hkl_cancelled() {
             return Error::Cancelled;
         }
-        if on_windows() {
-            unsafe {
-                yield_now();
-            }
-        } else {
-            // Seconds, then nanoseconds: never more than a millisecond at a time, to
-            // find out soon when the task is asked to stop.
-            mut int[2] spec = [0; 2];
-            spec[1] = if left > 1000000 { 1000000; } else { left; };
-            unsafe {
-                short_sleep(((borrow spec) as ptr<int[2]>) as ptr<uint8>, 0 as ptr<uint8>);
-            }
-        }
+        wait_a_little(copy left);
         left = until - steady_ns();
     }
     return;
 }
 
+// The wait of the last part of `pause_for`, with `left` nanoseconds to go.
+when windows {
+    private void wait_a_little(copy int left) {
+        unsafe {
+            yield_now();
+        }
+    }
+} else {
+    private void wait_a_little(copy int left) {
+        // Seconds, then nanoseconds: never more than a millisecond at a time, to find
+        // out soon when the task is asked to stop.
+        mut int[2] spec = [0; 2];
+        spec[1] = if left > 1000000 { 1000000; } else { left; };
+        unsafe {
+            short_sleep(((borrow spec) as ptr<int[2]>) as ptr<uint8>, 0 as ptr<uint8>);
+        }
+    }
+}
+
 // ----- dates -----
 
 // `a / b`, rounded down also for a negative `a`: the day a second before 1970 is in.
-private int floor_div(copy int a, copy int b) {
+private compile int floor_div(copy int a, copy int b) {
     mut int result = a / b;
     if a % b != 0 && (a < 0) != (b < 0) {
         result -= 1;
@@ -375,12 +401,12 @@ private int floor_div(copy int a, copy int b) {
 }
 
 // Whether the year has a 29th of February.
-public bool is_leap_year(copy int year) {
+public compile bool is_leap_year(copy int year) {
     return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
 }
 
 // How many days the month (1 to 12) of that year has; 0 for a month there is not.
-public int days_in_month(copy int year, copy int month) {
+public compile int days_in_month(copy int year, copy int month) {
     if month < 1 || month > 12 {
         return 0;
     }
@@ -399,7 +425,7 @@ public int days_in_month(copy int year, copy int month) {
 // The days from the 1st of January 1970 to a date of the calendar in use today (the
 // Gregorian one, also for the years before it was made); negative before 1970. The
 // month is 1 to 12. Worked out in whole numbers, the same on every system.
-public int days_from_date(copy int year, copy int month, copy int day) {
+public compile int days_from_date(copy int year, copy int month, copy int day) {
     // The year begins in March here, so that the day a leap year adds is its last.
     int y = if month <= 2 { year - 1; } else { year + 0; };
     int era = floor_div(copy y, 400);
@@ -412,7 +438,7 @@ public int days_from_date(copy int year, copy int month, copy int day) {
 
 // The date that is this many days after the 1st of January 1970: year, month (1 to
 // 12) and day.
-public (int, int, int) date_from_days(copy int days) {
+public compile (int, int, int) date_from_days(copy int days) {
     int shifted = days + 719468;
     int era = floor_div(copy shifted, 146097);
     int day_of_era = shifted - era * 146097;
@@ -456,7 +482,7 @@ extend Weekday with Show {
 
 // The day of the week of the day that is this many days after the 1st of January
 // 1970, which was a Thursday.
-public Weekday weekday_of_days(copy int days) {
+public compile Weekday weekday_of_days(copy int days) {
     int index = (days + 3) - floor_div(days + 3, 7) * 7;
     return switch by index {
         0 => Weekday::Monday,
@@ -478,13 +504,7 @@ public int local_offset(copy int unix_seconds) {
     mut int[8] room = [0; 8];
     ptr<uint8> parts = ((borrow room) as ptr<int[8]>) as ptr<uint8>;
     mut int seconds = copy unix_seconds;
-    mut bool known = false;
-    if on_windows() {
-        known = unsafe { win_local_parts(copy parts, (borrow seconds) as ptr<int>) == 0; };
-    } else {
-        known = unsafe { (local_parts((borrow seconds) as ptr<int>, copy parts) as int) != 0; };
-    }
-    if !known {
+    if !local_date(copy parts, (borrow seconds) as ptr<int>) {
         return 0;
     }
     ptr<int32> fields = parts as ptr<int32>;
@@ -496,6 +516,18 @@ public int local_offset(copy int unix_seconds) {
     int year = unsafe { (fields[5] as int) + 1900; };
     int local = days_from_date(copy year, copy month, copy day) * 86400 + hour * 3600 + minute * 60 + second;
     return local - unix_seconds;
+}
+
+// Fills in the parts of the date where the machine stands for the seconds at
+// `seconds`; whether it could. Windows takes the two the other way round.
+when windows {
+    private bool local_date(copy ptr<uint8> parts, copy ptr<int> seconds) {
+        return unsafe { win_local_parts(copy parts, copy seconds) == 0; };
+    }
+} else {
+    private bool local_date(copy ptr<uint8> parts, copy ptr<int> seconds) {
+        return unsafe { (local_parts(copy seconds, copy parts) as int) != 0; };
+    }
 }
 
 // A moment as a date and a time of day. `offset` says how many seconds its clock is
@@ -522,12 +554,12 @@ public type DateTime {
 extend DateTime {
     // The date and time in UTC of this many seconds since the start of 1970, negative
     // for moments before it.
-    public DateTime from_unix(copy int seconds) {
+    public compile DateTime from_unix(copy int seconds) {
         return DateTime::from_unix_at(copy seconds, 0);
     }
 
     // The same moment on a clock that is `offset` seconds ahead of UTC.
-    public DateTime from_unix_at(copy int seconds, copy int offset) {
+    public compile DateTime from_unix_at(copy int seconds, copy int offset) {
         int shifted = seconds + offset;
         int days = floor_div(copy shifted, 86400);
         int rest = shifted - days * 86400;
@@ -555,20 +587,20 @@ extend DateTime {
 
     // The seconds since the start of 1970 (in UTC) of this moment. Fields out of
     // their range carry over: the 32nd of January is the 1st of February.
-    public int to_unix(ref self) {
+    public compile int to_unix(ref self) {
         int days = days_from_date(copy self.year, copy self.month, copy self.day);
         return days * 86400 + self.hour * 3600 + self.minute * 60 + self.second - self.offset;
     }
 
     // The same moment on another clock.
-    public DateTime at_offset(ref self, copy int offset) {
+    public compile DateTime at_offset(ref self, copy int offset) {
         mut DateTime made = DateTime::from_unix_at((ref self).to_unix(), copy offset);
         made.nanosecond = copy self.nanosecond;
         return made;
     }
 
     // The moment this long after this one, on the same clock.
-    public DateTime after(ref self, copy Duration time) {
+    public compile DateTime after(ref self, copy Duration time) {
         int total = self.nanosecond + time.count;
         int carried = floor_div(copy total, 1000000000);
         mut DateTime made = DateTime::from_unix_at((ref self).to_unix() + carried, copy self.offset);
@@ -577,22 +609,22 @@ extend DateTime {
     }
 
     // How long after `earlier` this moment is; negative if it is before it.
-    public Duration since(ref self, ref DateTime earlier) {
+    public compile Duration since(ref self, ref DateTime earlier) {
         int seconds = (ref self).to_unix() - (ref earlier).to_unix();
         return Duration::nanoseconds(seconds * 1000000000 + self.nanosecond - earlier.nanosecond);
     }
 
-    public Weekday weekday(ref self) {
+    public compile Weekday weekday(ref self) {
         return weekday_of_days(days_from_date(copy self.year, copy self.month, copy self.day));
     }
 
     // The day in its year: 1 for the 1st of January.
-    public int day_of_year(ref self) {
+    public compile int day_of_year(ref self) {
         return days_from_date(copy self.year, copy self.month, copy self.day) - days_from_date(copy self.year, 1, 1) + 1;
     }
 
     // Whether the fields name a date and a time that exist.
-    public bool is_valid(ref self) {
+    public compile bool is_valid(ref self) {
         if self.month < 1 || self.month > 12 || self.day < 1 || self.day > days_in_month(copy self.year, copy self.month) {
             return false;
         }
@@ -605,7 +637,7 @@ extend DateTime {
 
 // The whole number written in the digits of `text` from `at` on, which is moved
 // behind them: at least `least` digits and at most `most`. -1 if there are too few.
-private int read_digits(ref str text, borrow int at, copy int least, copy int most) {
+private compile int read_digits(ref str text, borrow int at, copy int least, copy int most) {
     mut int value = 0;
     mut int count = 0;
     while at < (ref text).len() && count < most && text[at] >= '0' && text[at] <= '9' {
@@ -620,7 +652,7 @@ private int read_digits(ref str text, borrow int at, copy int least, copy int mo
 }
 
 // Whether the byte at `at` of `text` is `byte`.
-private bool byte_is(ref str text, copy int at, copy uint8 byte) {
+private compile bool byte_is(ref str text, copy int at, copy uint8 byte) {
     return at < (ref text).len() && text[at] == byte;
 }
 
@@ -634,7 +666,7 @@ extend DateTime {
     // with an optional `:second` and an optional fraction after a `.`. Last comes
     // `Z` for UTC or how far the clock is ahead of it, `+02:00` or `-0500`; with
     // neither, the time is taken as UTC.
-    public DateTime? parse(ref str text) {
+    public compile DateTime? parse(ref str text) {
         int length = (ref text).len();
         mut int at = 0;
         bool before_zero = byte_is(ref text, 0, '-');

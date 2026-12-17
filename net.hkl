@@ -44,54 +44,117 @@ private extern "C" {
     int32 net_poll(copy ptr<uint8> entries, copy uint64 count, copy int32 milliseconds) as "poll" windows "WSAPoll";
     int32 net_lookup(copy ptr<uint8> host, copy ptr<uint8> service, copy ptr<uint8> hints, copy ptr<int> found) as "getaddrinfo";
     void net_lookup_free(copy ptr<uint8> found) as "freeaddrinfo";
-    // Not on Windows: how a socket is told not to wait, and where the number of the
-    // last error is.
-    int32 net_control(copy int32 handle, copy int32 command, ...) as "fcntl";
-    ptr<int32> net_error_place() as "__errno_location" macos "__error";
-    // Only on Windows.
-    int32 win_net_start(copy uint16 version, copy ptr<uint8> data) as "WSAStartup";
-    int32 win_net_error() as "WSAGetLastError";
-    int32 win_net_control(copy int handle, copy int32 command, copy ptr<uint32> value) as "ioctlsocket";
+    when windows {
+        int32 win_net_start(copy uint16 version, copy ptr<uint8> data) as "WSAStartup";
+        int32 win_net_error() as "WSAGetLastError";
+        int32 win_net_control(copy int handle, copy int32 command, copy ptr<uint32> value) as "ioctlsocket";
+    } else {
+        // How a socket is told not to wait, and where the number of the last error is.
+        int32 net_control(copy int32 handle, copy int32 command, ...) as "fcntl";
+        ptr<int32> net_error_place() as "__errno_location" macos "__error";
+    }
 }
 
 // ----- what differs between the systems -----
 
-// The number a system uses for something: all of these numbers are kept here.
-private int pick(copy int for_linux, copy int for_macos, copy int for_windows) {
-    if on_windows() {
-        return for_windows;
-    }
-    if on_macos() {
-        return for_macos;
-    }
-    return for_linux;
-}
-
-// The family of IPv6 addresses; the one of IPv4 is 2 everywhere.
-private int family_six() {
-    return pick(10, 30, 23);
-}
-
-// The level of the options of every socket, and the options themselves.
-private int level_socket() {
-    return pick(1, 65535, 65535);
-}
-
-private int option_reuse_address() {
-    return pick(2, 4, 4);
-}
-
-private int option_broadcast() {
-    return pick(6, 32, 32);
-}
-
-private int option_error() {
-    return pick(4, 4103, 4103);
-}
-
-// IPv6 only: an IPv6 socket that does not take IPv4 as well (level 41).
-private int option_six_only() {
-    return pick(26, 27, 27);
+// The numbers a system uses for something: all of them are kept here.
+when windows {
+    // The family of IPv6 addresses; the one of IPv4 is 2 everywhere.
+    private const int family_six = 23;
+    // The level of the options of every socket, and the options themselves.
+    private const int level_socket = 65535;
+    private const int option_reuse_address = 4;
+    private const int option_broadcast = 32;
+    private const int option_error = 4103;
+    // IPv6 only: an IPv6 socket that does not take IPv4 as well (level 41).
+    private const int option_six_only = 27;
+    // The numbers of errors.
+    private const int error_interrupted = 10004;
+    private const int error_would_block = 10035;
+    private const int error_in_progress = 10036;
+    private const int error_refused = 10061;
+    private const int error_reset = 10054;
+    private const int error_aborted = 10053;
+    private const int error_not_connected = 10057;
+    private const int error_shut_down = 10058;
+    private const int error_timed_out = 10060;
+    private const int error_in_use = 10048;
+    private const int error_access = 10013;
+    private const int error_not_permitted = 10013;
+    private const int error_invalid = 10022;
+    private const int error_not_available = 10049;
+    private const int error_family = 10047;
+    // An entry for `poll`: its size, the bytes of the socket at its start, and the
+    // bits for "can be read" and "can be written".
+    private const int poll_entry_size = 16;
+    private const int poll_socket_width = 8;
+    private const int poll_read = 256;
+    private const int poll_write = 16;
+    // What `send` is told so that a socket whose other side is gone does not end
+    // the program.
+    private const int32 send_flags = 0;
+    // Which of the six fields of an answer of `getaddrinfo` holds the address.
+    private const int lookup_address_field = 4;
+} else when macos {
+    private const int family_six = 30;
+    private const int level_socket = 65535;
+    private const int option_reuse_address = 4;
+    private const int option_broadcast = 32;
+    private const int option_error = 4103;
+    private const int option_six_only = 27;
+    private const int error_interrupted = 4;
+    private const int error_would_block = 35;
+    private const int error_in_progress = 36;
+    private const int error_refused = 61;
+    private const int error_reset = 54;
+    private const int error_aborted = 53;
+    private const int error_not_connected = 57;
+    private const int error_shut_down = 32;
+    private const int error_timed_out = 60;
+    private const int error_in_use = 48;
+    private const int error_access = 13;
+    private const int error_not_permitted = 1;
+    private const int error_invalid = 22;
+    private const int error_not_available = 49;
+    private const int error_family = 47;
+    private const int poll_entry_size = 8;
+    private const int poll_socket_width = 4;
+    private const int poll_read = 1;
+    private const int poll_write = 4;
+    // macOS is told that once for each socket, in `prepare`.
+    private const int32 send_flags = 0;
+    private const int lookup_address_field = 4;
+    // The flag of a file that says that it does not wait.
+    private const int32 no_wait = 4;
+} else when linux {
+    private const int family_six = 10;
+    private const int level_socket = 1;
+    private const int option_reuse_address = 2;
+    private const int option_broadcast = 6;
+    private const int option_error = 4;
+    private const int option_six_only = 26;
+    private const int error_interrupted = 4;
+    private const int error_would_block = 11;
+    private const int error_in_progress = 115;
+    private const int error_refused = 111;
+    private const int error_reset = 104;
+    private const int error_aborted = 103;
+    private const int error_not_connected = 107;
+    private const int error_shut_down = 32;
+    private const int error_timed_out = 110;
+    private const int error_in_use = 98;
+    private const int error_access = 13;
+    private const int error_not_permitted = 1;
+    private const int error_invalid = 22;
+    private const int error_not_available = 99;
+    private const int error_family = 97;
+    private const int poll_entry_size = 8;
+    private const int poll_socket_width = 4;
+    private const int poll_read = 1;
+    private const int poll_write = 4;
+    private const int32 send_flags = 16384;
+    private const int lookup_address_field = 3;
+    private const int32 no_wait = 2048;
 }
 
 // How often a waiting task looks whether it was asked to stop, in milliseconds.
@@ -101,54 +164,52 @@ private const int look_every = 20;
 private const int most_at_once = 1073741824;
 
 // The number of the last error of this task.
-private int last_error() {
-    if on_windows() {
+when windows {
+    private int last_error() {
         return unsafe { win_net_error() as int; };
     }
-    return unsafe { net_error_place()[0] as int; };
+} else {
+    private int last_error() {
+        return unsafe { net_error_place()[0] as int; };
+    }
 }
 
-// Whether an error only says that the call would have to wait.
+// Whether an error only says that the call would have to wait. Windows also says
+// that a socket is still busy connecting (10037).
 private bool would_wait(copy int code) {
-    if on_windows() {
-        return code == 10035 || code == 10036 || code == 10037;
-    }
-    if on_macos() {
-        return code == 35 || code == 36;
-    }
-    return code == 11 || code == 115;
+    return code == error_would_block || code == error_in_progress || (on_windows() && code == 10037);
 }
 
 // Whether a call was only interrupted, and is made again.
 private bool interrupted(copy int code) {
-    return code == pick(4, 4, 10004);
+    return code == error_interrupted;
 }
 
 // The built-in error for a number of the system.
 private Error failure(copy int code) {
-    if code == pick(111, 61, 10061) {
+    if code == error_refused {
         return Error::ConnectionRefused;
     }
     // Reset by the other side, given up by this machine, not connected, a pipe
     // without a reader, and on Windows a socket that was shut down.
-    if code == pick(104, 54, 10054) || code == pick(103, 53, 10053) || code == pick(107, 57, 10057) || code == pick(32, 32, 10058) {
+    if code == error_reset || code == error_aborted || code == error_not_connected || code == error_shut_down {
         return Error::ConnectionLost;
     }
-    if code == pick(110, 60, 10060) {
+    if code == error_timed_out {
         return Error::TimedOut;
     }
-    if code == pick(98, 48, 10048) {
+    if code == error_in_use {
         return Error::AddressInUse;
     }
-    if code == pick(13, 13, 10013) || code == pick(1, 1, 10013) {
+    if code == error_access || code == error_not_permitted {
         return Error::PermissionDenied;
     }
     // A wrong argument, or an address this machine does not have.
-    if code == pick(22, 22, 10022) || code == pick(99, 49, 10049) {
+    if code == error_invalid || code == error_not_available {
         return Error::InvalidArgument;
     }
     // A family of addresses the system does not know.
-    if code == pick(97, 47, 10047) {
+    if code == error_family {
         return Error::Unsupported;
     }
     return Error::Io;
@@ -156,21 +217,23 @@ private Error failure(copy int code) {
 
 // Windows wants to be told once that sockets are going to be used. Two tasks that
 // get here together both tell it, which does no harm.
-private Atomic started = new Atomic(0);
+when windows {
+    private Atomic started = new Atomic(0);
 
-private void start() {
-    if !on_windows() {
-        return;
+    private void start() {
+        if (ref started).get() != 0 {
+            return;
+        }
+        // Version 2.2; the system fills in about 400 bytes.
+        mut uint8[512] data = [0; 512];
+        unsafe {
+            win_net_start(514, ((borrow data) as ptr<uint8[512]>) as ptr<uint8>);
+        }
+        (ref started).set(1);
     }
-    if (ref started).get() != 0 {
-        return;
+} else {
+    private void start() {
     }
-    // Version 2.2; the system fills in about 400 bytes.
-    mut uint8[512] data = [0; 512];
-    unsafe {
-        win_net_start(514, ((borrow data) as ptr<uint8[512]>) as ptr<uint8>);
-    }
-    (ref started).set(1);
 }
 
 // ----- addresses -----
@@ -626,7 +689,7 @@ extend Address with Show {
 // family is two bytes, or one byte after a byte with the length (macOS); the port and
 // the address are in the order they are written everywhere.
 private int encode(ref Address address, copy ptr<uint8> out) {
-    int family = if address.ip.six { family_six(); } else { 2; };
+    int family = if address.ip.six { family_six; } else { 2; };
     int length = if address.ip.six { 28; } else { 16; };
     unsafe {
         if on_macos() {
@@ -674,7 +737,7 @@ private Address? decode(copy ptr<uint8> data) {
             for (int i in 0..4) {
                 bytes[i] = copy data[4 + i];
             }
-        } else if family == family_six() {
+        } else if family == family_six {
             six = true;
             for (int i in 0..16) {
                 bytes[i] = copy data[8 + i];
@@ -716,13 +779,12 @@ public List<Address>! lookup(ref str host, copy int port) {
     }
     // The answers are a chain of entries of six fields of eight bytes: the address is
     // in the fourth or the fifth, the next entry in the sixth.
-    int address_field = if on_windows() || on_macos() { 4; } else { 3; };
     mut int entry = copy found;
     while entry != 0 {
         mut int data = 0;
         unsafe {
             ptr<int> fields = entry as ptr<int>;
-            data = copy fields[address_field];
+            data = copy fields[lookup_address_field];
             entry = copy fields[5];
         }
         if data != 0 {
@@ -765,27 +827,29 @@ private void! set_flag(copy int handle, copy int level, copy int name, copy bool
 
 // Tells a socket not to wait in the system, and not to end the program when the other
 // side is gone (macOS; Linux says that with every write, and Windows never does it).
-private void prepare(copy int handle) {
-    if on_windows() {
+when windows {
+    private void prepare(copy int handle) {
         mut uint32 enabled = 1;
         // The command that sets whether a socket waits.
         unsafe {
             win_net_control(copy handle, -2147195266, (borrow enabled) as ptr<uint32>);
         }
-        return;
     }
-    // Commands 3 and 4 read and set the flags of a file; the flag differs.
-    int32 no_wait = pick(2048, 4, 0) as int32;
-    int32 nothing = 0;
-    unsafe {
-        int32 flags = net_control(handle as int32, 3, copy nothing);
-        int32 changed = flags | no_wait;
-        net_control(handle as int32, 4, copy changed);
-    }
-    if on_macos() {
-        mut int32 enabled = 1;
+} else {
+    private void prepare(copy int handle) {
+        // Commands 3 and 4 read and set the flags of a file.
+        int32 nothing = 0;
         unsafe {
-            net_set_option(copy handle, 65535, 4130, (borrow enabled) as ptr<uint8>, 4);
+            int32 flags = net_control(handle as int32, 3, copy nothing);
+            int32 changed = flags | no_wait;
+            net_control(handle as int32, 4, copy changed);
+        }
+        if on_macos() {
+            // `SO_NOSIGPIPE`.
+            mut int32 enabled = 1;
+            unsafe {
+                net_set_option(copy handle, level_socket as int32, 4130, (borrow enabled) as ptr<uint8>, 4);
+            }
         }
     }
 }
@@ -793,7 +857,7 @@ private void prepare(copy int handle) {
 // A new socket: for IPv4 or IPv6 addresses, for a connection or for datagrams.
 private int! open_socket(copy bool six, copy bool connection) {
     start();
-    int32 family = if six { family_six() as int32; } else { 2; };
+    int32 family = if six { family_six as int32; } else { 2; };
     int32 kind = if connection { 1; } else { 2; };
     int made = unsafe { net_socket(copy family, copy kind, 0); };
     // The half of the number that every system fills in.
@@ -811,11 +875,10 @@ private int! open_socket(copy bool six, copy bool connection) {
 // with `Error::Cancelled` when the task is asked to stop, which it finds out within
 // `look_every` milliseconds.
 private void! wait_ready(copy int handle, copy bool writing, copy int limit, copy int began) {
-    // One entry for `poll`: the socket, what is waited for, and what happened. The
-    // socket takes eight bytes on Windows and four elsewhere; the numbers differ too.
+    // One entry for `poll`: the socket, what is waited for, and what happened.
     mut uint8[16] entry = [0; 16];
-    int wanted = if writing { pick(4, 4, 16); } else { pick(1, 1, 256); };
-    int width = if on_windows() { 8; } else { 4; };
+    int wanted = if writing { poll_write; } else { poll_read; };
+    int width = poll_socket_width;
     for (int i in 0..width) {
         entry[i] = ((handle >> (8 * i)) & 255) as uint8;
     }
@@ -903,7 +966,7 @@ private int! connected_socket(ref Address target, copy int limit) {
     mut int32 state = 0;
     mut int32 size = 4;
     unsafe {
-        net_get_option(copy handle, level_socket() as int32, option_error() as int32, (borrow state) as ptr<uint8>, (borrow size) as ptr<int32>);
+        net_get_option(copy handle, level_socket as int32, option_error as int32, (borrow state) as ptr<uint8>, (borrow size) as ptr<int32>);
     }
     if state != 0 {
         close_socket(copy handle);
@@ -947,7 +1010,7 @@ private int! send_some(copy int handle, ref uint8[] data, copy int offset, copy 
         count = copy most_at_once;
     }
     // Linux: do not end the program if the other side is gone.
-    int32 flags = pick(16384, 0, 0) as int32;
+    int32 flags = send_flags;
     while true {
         int sent = unsafe { net_send(copy handle, copy place, copy count, copy flags); };
         int taken = (sent as int32) as int;
@@ -1232,7 +1295,7 @@ extend Listener {
             }
             int code = last_error();
             // A connection that was given up before it was taken is left out.
-            bool again = interrupted(copy code) || code == pick(103, 53, 10053);
+            bool again = interrupted(copy code) || code == error_aborted;
             if !again {
                 if !would_wait(copy code) {
                     return failure(copy code);
@@ -1267,10 +1330,10 @@ private int! listening_socket(ref Address address) {
     // An address that was in use a moment ago can be taken again at once. Windows
     // allows that by itself; there the option would let two programs have one port.
     if !on_windows() {
-        switch by set_flag(copy handle, level_socket(), option_reuse_address(), true) { ok => {} error why => {} }
+        switch by set_flag(copy handle, level_socket, option_reuse_address, true) { ok => {} error why => {} }
     }
     if address.ip.six {
-        switch by set_flag(copy handle, 41, option_six_only(), true) { ok => {} error why => {} }
+        switch by set_flag(copy handle, 41, option_six_only, true) { ok => {} error why => {} }
     }
     mut uint8[32] buffer = [0; 32];
     ptr<uint8> data = ((borrow buffer) as ptr<uint8[32]>) as ptr<uint8>;
@@ -1312,7 +1375,7 @@ extend Datagram {
     public Datagram! new(ref Address local) {
         int handle = open_socket(copy local.ip.six, false)?;
         if local.ip.six {
-            switch by set_flag(copy handle, 41, option_six_only(), true) { ok => {} error why => {} }
+            switch by set_flag(copy handle, 41, option_six_only, true) { ok => {} error why => {} }
         }
         mut uint8[32] buffer = [0; 32];
         ptr<uint8> data = ((borrow buffer) as ptr<uint8[32]>) as ptr<uint8>;
@@ -1341,7 +1404,7 @@ extend Datagram {
         mut uint8 nothing = 0;
         int count = (ref data).len();
         ptr<uint8> place = if count > 0 { (ref data[0]) as ptr<uint8>; } else { (borrow nothing) as ptr<uint8>; };
-        int32 flags = pick(16384, 0, 0) as int32;
+        int32 flags = send_flags;
         while true {
             int sent = unsafe { net_send_to(copy self.handle, copy place, copy count, copy flags, copy where, length as int32); };
             int taken = (sent as int32) as int;
@@ -1419,7 +1482,7 @@ extend Datagram {
         mut uint8 nothing = 0;
         if (ref data).len() == 0 {
             // An empty packet.
-            int sent = unsafe { net_send(copy self.handle, (borrow nothing) as ptr<uint8>, 0, pick(16384, 0, 0) as int32); };
+            int sent = unsafe { net_send(copy self.handle, (borrow nothing) as ptr<uint8>, 0, send_flags); };
             int taken = (sent as int32) as int;
             if taken < 0 {
                 return failure(last_error());
@@ -1443,7 +1506,7 @@ extend Datagram {
     // Whether packets may be sent to every machine of the local network
     // (`IpAddress::broadcast()`). A socket starts without that.
     public void! set_broadcast(ref self, copy bool enabled) {
-        set_flag(copy self.handle, level_socket(), option_broadcast(), copy enabled)?;
+        set_flag(copy self.handle, level_socket, option_broadcast, copy enabled)?;
         return;
     }
 
@@ -1584,11 +1647,11 @@ extend Waiter {
             return Error::InvalidArgument;
         }
         // One entry for each socket, as `poll` wants them: the socket, what is waited
-        // for and what happened. 16 bytes on Windows, 8 elsewhere.
-        int width = if on_windows() { 8; } else { 4; };
-        int size = if on_windows() { 16; } else { 8; };
-        int read_bit = pick(1, 1, 256);
-        int write_bit = pick(4, 4, 16);
+        // for and what happened.
+        int width = poll_socket_width;
+        int size = poll_entry_size;
+        int read_bit = poll_read;
+        int write_bit = poll_write;
         ptr<uint8> entries = unsafe { hkl_mem_alloc(count * size); };
         for (int i in 0..count) {
             int base = i * size;

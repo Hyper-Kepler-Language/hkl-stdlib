@@ -13,10 +13,13 @@
 // sees a few of them can work out all that follow.
 
 private extern "C" {
-    // 32 bits from the system, on Windows. Gives 0 when it worked.
-    int32 system_bits(copy ptr<uint32> value) as "rand_s";
-    // Bytes from the system, everywhere else. Gives 0 when it worked.
-    int32 system_bytes(copy ptr<uint8> buffer, copy uint64 length) as "getentropy";
+    when windows {
+        // 32 bits from the system. Gives 0 when it worked.
+        int32 system_bits(copy ptr<uint32> value) as "rand_s";
+    } else {
+        // Bytes from the system. Gives 0 when it worked.
+        int32 system_bytes(copy ptr<uint8> buffer, copy uint64 length) as "getentropy";
+    }
     float c_log(copy float value) as "log";
     float c_sqrt(copy float value) as "sqrt";
 }
@@ -45,7 +48,11 @@ private uint64 turned(copy uint64 x, copy uint64 places) {
 // 64 bits from the system: different every time, and not to be guessed.
 // `Error::Unsupported` if the system gives none.
 public uint64! system_seed() {
-    if on_windows() {
+    return seed_of_system();
+}
+
+when windows {
+    private uint64! seed_of_system() {
         mut uint32 low = 0;
         mut uint32 high = 0;
         bool failed = unsafe { system_bits((borrow low) as ptr<uint32>) != 0 || system_bits((borrow high) as ptr<uint32>) != 0; };
@@ -54,12 +61,15 @@ public uint64! system_seed() {
         }
         return ((high as uint64) << 32) | (low as uint64);
     }
-    mut uint64 seed = 0;
-    bool failed = unsafe { system_bytes(((borrow seed) as ptr<uint64>) as ptr<uint8>, 8) != 0; };
-    if failed {
-        return Error::Unsupported;
+} else {
+    private uint64! seed_of_system() {
+        mut uint64 seed = 0;
+        bool failed = unsafe { system_bytes(((borrow seed) as ptr<uint64>) as ptr<uint8>, 8) != 0; };
+        if failed {
+            return Error::Unsupported;
+        }
+        return seed;
     }
-    return seed;
 }
 
 // A generator of random numbers: xoshiro256** 1.0 by David Blackman and Sebastiano
@@ -76,7 +86,7 @@ public type Random {
 extend Random {
     // A generator for a seed. Every seed is good, 0 too: it is spread over the 256
     // bits by splitmix64, as the authors of the generator advise.
-    public Random new(copy uint64 seed) {
+    public compile Random new(copy uint64 seed) {
         mut uint64 state = copy seed;
         uint64 a = spread(borrow state);
         uint64 b = spread(borrow state);
@@ -92,7 +102,7 @@ extend Random {
     }
 
     // The next 64 random bits.
-    public uint64 next(borrow self) {
+    public compile uint64 next(borrow self) {
         uint64 result = wrapping_mul(turned(wrapping_mul(copy self.s1, 5), 7), 9);
         uint64 shifted = self.s1 << 17;
         self.s2 = self.s2 ^ self.s0;
@@ -118,7 +128,7 @@ extend Random {
 
     // A whole number below `count`, from 0 on, each as likely as the others: the
     // place of one element among `count`. Stops the program if `count` is not above 0.
-    public int next_index(borrow self, copy int count) {
+    public compile int next_index(borrow self, copy int count) {
         if count <= 0 {
             panic("next_index: there is nothing to choose from");
         }
@@ -128,7 +138,7 @@ extend Random {
     // A whole number from `low` up to, but not including, `high`, like the range
     // `low..high`, each as likely as the others. Stops the program if the range is
     // empty.
-    public int next_int(borrow self, copy int low, copy int high) {
+    public compile int next_int(borrow self, copy int low, copy int high) {
         if high <= low {
             panic("next_int: the range is empty");
         }
@@ -140,37 +150,37 @@ extend Random {
 
     // A number from 0 up to, but not including, 1: one of 2 to the power of 53 that
     // are spread evenly.
-    public float next_float(borrow self) {
+    public compile float next_float(borrow self) {
         uint64 bits = (borrow self).next() >> 11;
         return (bits as float) * to_fraction;
     }
 
     // The same as a `float32`: one of 2 to the power of 24.
-    public float32 next_float32(borrow self) {
+    public compile float32 next_float32(borrow self) {
         uint64 bits = (borrow self).next() >> 40;
         return (bits as float32) * to_fraction32;
     }
 
     // A number from `low` up to `high`. Rounding can make it `high` itself when the
     // two are very close.
-    public float next_float_in(borrow self, copy float low, copy float high) {
+    public compile float next_float_in(borrow self, copy float low, copy float high) {
         float part = (borrow self).next_float();
         return low + (high - low) * part;
     }
 
-    public float32 next_float32_in(borrow self, copy float32 low, copy float32 high) {
+    public compile float32 next_float32_in(borrow self, copy float32 low, copy float32 high) {
         float32 part = (borrow self).next_float32();
         return low + (high - low) * part;
     }
 
     // True or false, each half of the time.
-    public bool next_bool(borrow self) {
+    public compile bool next_bool(borrow self) {
         return ((borrow self).next() >> 63) == 1;
     }
 
     // True this often: `chance(0.25)` is true one time in four. Never for 0 and
     // below, always for 1 and above.
-    public bool chance(borrow self, copy float probability) {
+    public compile bool chance(borrow self, copy float probability) {
         return (borrow self).next_float() < probability;
     }
 
@@ -194,7 +204,7 @@ extend Random {
     }
 
     // Random bytes into every place of `bytes`.
-    public void fill(borrow self, borrow uint8[] bytes) {
+    public compile void fill(borrow self, borrow uint8[] bytes) {
         int count = (ref bytes).len();
         mut int at = 0;
         while at < count {
@@ -214,7 +224,7 @@ extend Random {
     // change when another part draws more numbers. The new one goes on where this one
     // stands, and this one jumps ahead by 2 to the power of 128 steps, further than
     // any program draws. The same seed and the same splits give the same generators.
-    public Random split(borrow self) {
+    public compile Random split(borrow self) {
         Random other = Random { s0 = copy self.s0; s1 = copy self.s1; s2 = copy self.s2; s3 = copy self.s3; };
         (borrow self).jump();
         return other;
@@ -249,7 +259,7 @@ extend Random {
 
 // One of the elements, each as likely as the others. Stops the program if there are
 // none.
-public ref T pick<T>(borrow Random random, ref T[] items) {
+public compile ref T pick<T>(borrow Random random, ref T[] items) {
     if (ref items).len() == 0 {
         panic("pick: there is nothing to choose from");
     }
@@ -259,22 +269,24 @@ public ref T pick<T>(borrow Random random, ref T[] items) {
 
 // Puts the elements in a random order, every order as likely as the others (the
 // shuffle of Fisher and Yates).
-public void shuffle<T>(borrow Random random, borrow T[] items) {
-    int count = (ref items).len();
-    if count < 2 {
-        return;
-    }
-    ptr<T> data = (ref items[0]) as ptr<T>;
-    mut int last = count - 1;
+public compile void shuffle<T>(borrow Random random, borrow T[] items) {
+    mut int last = (ref items).len() - 1;
     while last > 0 {
         int other = (borrow random).next_index(last + 1);
         if other != last {
-            unsafe {
-                T held = move data[other];
-                data[other] = move data[last];
-                data[last] = move held;
-            }
+            exchange(borrow items, copy other, copy last);
         }
         last -= 1;
+    }
+}
+
+// Puts the elements at two places, which are in the slice, in each other's place.
+private void exchange<T>(borrow T[] items, copy int first, copy int second) {
+    ptr<T> one = (ref items[first]) as ptr<T>;
+    ptr<T> other = (ref items[second]) as ptr<T>;
+    unsafe {
+        T held = move *one;
+        *one = move *other;
+        *other = move held;
     }
 }

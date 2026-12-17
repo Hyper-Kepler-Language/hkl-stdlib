@@ -388,15 +388,15 @@ extend<K: Hash, V> Map<K, V> {
     // The keys, the values and the entries one by one, in the order they were added,
     // for a chain of iterator steps. Each hands out a `View`: the map keeps what it
     // holds. A `for` loop walks the map itself: `for (Entry<K, V> entry in ref map)`.
-    public MapKeys<K, V> keys(ref self) {
+    public compile MapKeys<K, V> keys(ref self) {
         return MapKeys<K, V>::over((ref self.entries).as_slice());
     }
 
-    public MapValues<K, V> values(ref self) {
+    public compile MapValues<K, V> values(ref self) {
         return MapValues<K, V>::over((ref self.entries).as_slice());
     }
 
-    public SliceEach<Entry<K, V>> each(ref self) {
+    public compile SliceEach<Entry<K, V>> each(ref self) {
         return each((ref self.entries).as_slice());
     }
 

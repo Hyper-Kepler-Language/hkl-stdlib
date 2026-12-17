@@ -14,8 +14,10 @@
 // annotation: `m.values` has the values the use gives its parameters, a field each.
 // Everything else is read only. What `annotate` asks for (`after`, `before`, `skip`,
 // `on_entry`, `on_exit`, `wrap`, `add_declaration`, `add_method`, `hide`) is done
-// once every `annotate` has run, and the program is checked as if it were written
-// that way; `error` and `warning` are said at the place or the use.
+// before the next `annotate` runs, which sees the program as it is then: of several
+// annotations on one place, the nearest to the declaration comes first. Once all have
+// run, the program is checked as if it were written that way; `error` and `warning`
+// are said at the place or the use.
 //
 // These functions work only while the compiler runs `annotate`: called while the
 // program runs, or for the value of a constant, they stop it.
@@ -69,7 +71,7 @@ public type Use {
     int id;
 }
 
-// An annotation that a field or a type carries: its name, and the value of every
+// An annotation that a field, a variant or a type carries: its name, and the value of every
 // parameter, in the order the declaration has them, written as in a program:
 // `"port"`, `3`, `true`, `Case::Upper`.
 public type Annotation {
@@ -99,6 +101,18 @@ public type Field {
     int id;
 }
 
+// A variant of an enum: `$(variant)` puts its name into code, as in
+// `$(m.type)::$(variant)`.
+public type Variant {
+    public String name;
+    // The types of the values it carries, as written; empty if it carries nothing.
+    public List<String> payload;
+    // Its number in an enum with numbers, as a text: "4", "-1". Empty in any other.
+    public String number;
+    public List<Annotation> annotations;
+    int id;
+}
+
 // A parameter of a function: `$(parameter)` puts its name into code.
 public type Parameter {
     public String name;
@@ -124,6 +138,8 @@ public type TypeDescription {
     public bool is_enum;
     // The fields of a `type`, in their order; an enum has none.
     public List<Field> fields;
+    // The variants of an enum, in their order; a `type` has none.
+    public List<Variant> variants;
     // The methods of the `extend` blocks for it in the program.
     public List<Function> methods;
     public List<Annotation> annotations;
@@ -142,15 +158,18 @@ public type Meta<V> {
     // The line the annotation is written on.
     public int line;
     // What the annotation is on: only the one that `is_variable`, `is_field`,
-    // `is_type` or `is_function` says has a name. On a field, `type` is the type it
-    // belongs to; on a method, `type` is the type it is a method of, if the program
+    // `is_variant`, `is_type` or `is_function` says has a name. On a field or a variant,
+    // `type` is the type it belongs to; on a method, `type` is the type it is a method of, if the program
     // declares that type.
     public Variable variable;
     public Field field;
+    public Variant variant;
     public TypeDescription type;
     public Function function;
     int target;
     int id;
+    // The names of the parameters the use writes a value for.
+    List<String> written_parameters;
 }
 
 private void outside() {
@@ -172,6 +191,22 @@ extend<V> Meta<V> {
 
     public compile bool is_function(ref self) {
         return self.target == 4;
+    }
+
+    public compile bool is_variant(ref self) {
+        return self.target == 5;
+    }
+
+    // Whether the use writes a value for the parameter `name`, by its place or by its
+    // name: `@json(name = "")` writes `name`, `@json` takes its default. A name that is
+    // no parameter of the annotation is never written.
+    public compile bool written(ref self, ref str name) {
+        for (int i in 0..(ref self.written_parameters).len()) {
+            if (ref self.written_parameters[i]).equals(ref name) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // An error at the annotation: the program is not built.
@@ -252,6 +287,18 @@ extend TypeDescription {
 
 extend Field {
     // Whether the field carries the annotation named `name`.
+    public compile bool carries(ref self, ref str name) {
+        for (int i in 0..(ref self.annotations).len()) {
+            if (ref self.annotations[i].name).equals(ref name) {
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
+extend Variant {
+    // Whether the variant carries the annotation named `name`.
     public compile bool carries(ref self, ref str name) {
         for (int i in 0..(ref self.annotations).len()) {
             if (ref self.annotations[i].name).equals(ref name) {

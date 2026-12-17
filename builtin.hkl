@@ -14,48 +14,57 @@ private extern "C" {
     int32 memcmp(copy ptr<uint8> first, copy ptr<uint8> second, copy uint64 count);
     ptr<uint8> memcpy(copy ptr<uint8> to, copy ptr<uint8> from, copy uint64 count);
     uint64 strlen(copy ptr<uint8> text);
-    int write_bytes(copy int32 file, copy ptr<uint8> data, copy uint64 count) as "write" windows "_write";
+    // What it gives is a `ssize_t` of C, and an `int` of C on Windows.
+    when windows { int32 } else { int } write_bytes(copy int32 file, copy ptr<uint8> data, copy uint64 count) as "write" windows "_write";
     int32 snprintf(copy ptr<uint8> buffer, copy uint64 size, copy ptr<uint8> pattern, ...);
     // Lets another thread run.
     int32 hkl_os_yield() as "sched_yield" windows "SwitchToThread";
-    // Threads, locks and waiting, as Windows has them. Only a program built for
-    // Windows calls these.
-    ptr<uint8> win_create_thread(copy ptr<uint8> security, copy uint64 stack_bytes, copy function<ptr<uint8>(copy ptr<uint8>)> start, copy ptr<uint8> argument, copy uint32 flags, copy ptr<uint8> id) as "CreateThread";
-    uint32 win_wait_for(copy ptr<uint8> handle, copy uint32 milliseconds) as "WaitForSingleObject";
-    int32 win_close_handle(copy ptr<uint8> handle) as "CloseHandle";
-    void win_lock(copy ptr<uint8> lock) as "AcquireSRWLockExclusive";
-    void win_unlock(copy ptr<uint8> lock) as "ReleaseSRWLockExclusive";
-    int32 win_sleep_at(copy ptr<uint8> condition, copy ptr<uint8> lock, copy uint32 milliseconds, copy uint32 flags) as "SleepConditionVariableSRW";
-    void win_wake_all(copy ptr<uint8> condition) as "WakeAllConditionVariable";
-    // The same as every other system has them.
-    int32 pthread_create(copy ptr<uint8> thread, copy ptr<uint8> attributes, copy function<ptr<uint8>(copy ptr<uint8>)> start, copy ptr<uint8> argument);
-    int32 pthread_join(copy uint64 thread, copy ptr<uint8> result);
-    int32 pthread_detach(copy uint64 thread);
-    int32 pthread_attr_init(copy ptr<uint8> attributes);
-    int32 pthread_attr_setstacksize(copy ptr<uint8> attributes, copy uint64 size);
-    int32 pthread_attr_destroy(copy ptr<uint8> attributes);
-    int32 pthread_mutex_init(copy ptr<uint8> lock, copy ptr<uint8> attributes);
-    int32 pthread_mutex_lock(copy ptr<uint8> lock);
-    int32 pthread_mutex_unlock(copy ptr<uint8> lock);
-    int32 pthread_mutex_destroy(copy ptr<uint8> lock);
-    int32 pthread_cond_init(copy ptr<uint8> condition, copy ptr<uint8> attributes);
-    int32 pthread_cond_wait(copy ptr<uint8> condition, copy ptr<uint8> lock);
-    int32 pthread_cond_timedwait(copy ptr<uint8> condition, copy ptr<uint8> lock, copy ptr<uint8> until);
-    int32 pthread_cond_broadcast(copy ptr<uint8> condition);
     // The time of day: 64 bits of seconds, then the nanoseconds.
     int32 hkl_time_now(copy ptr<uint8> spec, copy int32 base) as "timespec_get" windows "_timespec64_get";
-    int32 pthread_cond_destroy(copy ptr<uint8> condition);
-    // How many processors the machine has: on Windows for all groups of processors
-    // (0xFFFF), elsewhere with the number the system gives that question.
-    uint32 win_processor_count(copy uint16 which) as "GetActiveProcessorCount";
-    int hkl_sysconf(copy int32 name) as "sysconf";
-    // How a dynamic library keeps itself loaded: on Windows by the address of
-    // something in it, elsewhere by opening its own file once more.
-    int32 win_module_handle(copy uint32 flags, copy ptr<uint8> address, copy ptr<uint8> module) as "GetModuleHandleExW";
-    int32 hkl_dladdr(copy ptr<uint8> address, copy ptr<uint8> info) as "dladdr";
-    ptr<uint8> hkl_dlopen(copy ptr<uint8> path, copy int32 flags) as "dlopen";
-    // The command line of the program on Windows, in UTF-16.
-    ptr<uint16> win_command_line() as "GetCommandLineW";
+    when windows {
+        // Threads, locks and waiting.
+        ptr<uint8> win_create_thread(copy ptr<uint8> security, copy uint64 stack_bytes, copy function<ptr<uint8>(copy ptr<uint8>)> start, copy ptr<uint8> argument, copy uint32 flags, copy ptr<uint8> id) as "CreateThread";
+        int32 win_close_handle(copy ptr<uint8> handle) as "CloseHandle";
+        void win_lock(copy ptr<uint8> lock) as "AcquireSRWLockExclusive";
+        void win_unlock(copy ptr<uint8> lock) as "ReleaseSRWLockExclusive";
+        int32 win_sleep_at(copy ptr<uint8> condition, copy ptr<uint8> lock, copy uint32 milliseconds, copy uint32 flags) as "SleepConditionVariableSRW";
+        void win_wake_all(copy ptr<uint8> condition) as "WakeAllConditionVariable";
+        // How many processors the machine has, in a group of them or in all (0xFFFF).
+        uint32 win_processor_count(copy uint16 which) as "GetActiveProcessorCount";
+        // How a dynamic library keeps itself loaded: by the address of something in it.
+        int32 win_module_handle(copy uint32 flags, copy ptr<uint8> address, copy ptr<uint8> module) as "GetModuleHandleExW";
+        // The command line of the program, in UTF-16.
+        ptr<uint16> win_command_line() as "GetCommandLineW";
+        // Whether a file of the C library is a console or another device, which it knows
+        // without asking the system; the handle of Windows behind a file; and how a
+        // console is set, which fails for a handle that is none.
+        int32 win_is_device(copy int32 file) as "_isatty";
+        int win_file_handle(copy int32 file) as "_get_osfhandle";
+        int32 win_console_mode(copy ptr<uint8> handle, copy ptr<uint32> setting) as "GetConsoleMode";
+        // Text for a console, in UTF-16.
+        int32 win_console_write(copy ptr<uint8> handle, copy ptr<uint8> units, copy uint32 count, copy ptr<uint32> written, copy ptr<uint8> reserved) as "WriteConsoleW";
+    } else {
+        // Threads, locks and waiting.
+        int32 pthread_create(copy ptr<uint8> thread, copy ptr<uint8> attributes, copy function<ptr<uint8>(copy ptr<uint8>)> start, copy ptr<uint8> argument);
+        int32 pthread_detach(copy uint64 thread);
+        int32 pthread_attr_init(copy ptr<uint8> attributes);
+        int32 pthread_attr_setstacksize(copy ptr<uint8> attributes, copy uint64 size);
+        int32 pthread_attr_destroy(copy ptr<uint8> attributes);
+        int32 pthread_mutex_init(copy ptr<uint8> lock, copy ptr<uint8> attributes);
+        int32 pthread_mutex_lock(copy ptr<uint8> lock);
+        int32 pthread_mutex_unlock(copy ptr<uint8> lock);
+        int32 pthread_mutex_destroy(copy ptr<uint8> lock);
+        int32 pthread_cond_init(copy ptr<uint8> condition, copy ptr<uint8> attributes);
+        int32 pthread_cond_wait(copy ptr<uint8> condition, copy ptr<uint8> lock);
+        int32 pthread_cond_timedwait(copy ptr<uint8> condition, copy ptr<uint8> lock, copy ptr<uint8> until);
+        int32 pthread_cond_broadcast(copy ptr<uint8> condition);
+        int32 pthread_cond_destroy(copy ptr<uint8> condition);
+        // How many processors the machine has: what the system answers to that question.
+        int hkl_sysconf(copy int32 name) as "sysconf";
+        // How a dynamic library keeps itself loaded: by opening its own file once more.
+        int32 hkl_dladdr(copy ptr<uint8> address, copy ptr<uint8> info) as "dladdr";
+        ptr<uint8> hkl_dlopen(copy ptr<uint8> path, copy int32 flags) as "dlopen";
+    }
 }
 
 // Stops the program with a message. The program also says where the `panic` is
@@ -282,11 +291,11 @@ public enum Error {
 
 extend str {
     // The number of bytes.
-    public int len(ref self) {
+    public compile int len(ref self) {
         return str_length(ref self);
     }
 
-    public bool is_empty(ref self) {
+    public compile bool is_empty(ref self) {
         return (ref self).len() == 0;
     }
 
@@ -304,7 +313,7 @@ extend str {
 
 extend<T> T? {
     // Whether there is a value.
-    public bool is_some(ref self) {
+    public compile bool is_some(ref self) {
         return switch by self {
             some value => true,
             none => false,
@@ -312,12 +321,12 @@ extend<T> T? {
     }
 
     // Whether there is none.
-    public bool is_none(ref self) {
+    public compile bool is_none(ref self) {
         return !(ref self).is_some();
     }
 
     // The value, or `fallback` if there is none: `find(ref names, "ann").or(-1)`.
-    public T or(move self, move T fallback) {
+    public compile T or(move self, move T fallback) {
         switch by move self {
             some value => { return value; }
             none => {}
@@ -328,7 +337,7 @@ extend<T> T? {
 
 extend<T, E> T!E {
     // Whether it went well: there is a value and no error.
-    public bool is_ok(ref self) {
+    public compile bool is_ok(ref self) {
         return switch by self {
             ok value => true,
             error why => false,
@@ -336,13 +345,13 @@ extend<T, E> T!E {
     }
 
     // Whether there is an error.
-    public bool is_error(ref self) {
+    public compile bool is_error(ref self) {
         return !(ref self).is_ok();
     }
 
     // The value, or `fallback` if there is an error, which is dropped:
     // `parse(ref text).or(0)`.
-    public T or(move self, move T fallback) {
+    public compile T or(move self, move T fallback) {
         switch by move self {
             ok value => { return value; }
             error why => {}
@@ -351,7 +360,7 @@ extend<T, E> T!E {
     }
 
     // The value as a `T?`: `none` if there is an error, which is dropped.
-    public T? ok(move self) {
+    public compile T? ok(move self) {
         switch by move self {
             ok value => { return value; }
             error why => {}
@@ -360,7 +369,7 @@ extend<T, E> T!E {
     }
 
     // The error as an `E?`: `none` if it went well; the value is dropped.
-    public E? error(move self) {
+    public compile E? error(move self) {
         switch by move self {
             ok value => {}
             error why => { return why; }
@@ -785,15 +794,15 @@ public T replace<T>(borrow T place, move T value) {
 // Arithmetic that wraps around instead of stopping the program when the result does
 // not fit: what is left are the low bits of the result. Hashing wants that. `T` is
 // any whole-number type. The compiler writes these functions itself.
-public T wrapping_add<T>(copy T first, copy T second) {
+public compile T wrapping_add<T>(copy T first, copy T second) {
     return first;
 }
 
-public T wrapping_sub<T>(copy T first, copy T second) {
+public compile T wrapping_sub<T>(copy T first, copy T second) {
     return first;
 }
 
-public T wrapping_mul<T>(copy T first, copy T second) {
+public compile T wrapping_mul<T>(copy T first, copy T second) {
     return first;
 }
 
@@ -879,6 +888,11 @@ private Cell<int> hkl_out_buffer;
 private Cell<int> hkl_out_used;
 // Held by the task that is writing to the output.
 private Cell<int> hkl_out_lock;
+
+// 1 once the program asked for its bytes as they are on a console (`set_unicode` of
+// `std::io`), and 1 once it asked for "\n" as it is in the output (`output_as_bytes`).
+private Cell<int> hkl_console_plain;
+private Cell<int> hkl_out_plain;
 
 // The number in a cell of the runtime, as a place.
 private ptr<int> hkl_at(ref Cell<int> cell) {
@@ -977,16 +991,253 @@ private void hkl_spin_unlock(copy ptr<int> lock) {
     }
 }
 
-// Hands `count` bytes to a file of the system, all of them.
+// Whether text goes to a console, and comes from it, as Unicode.
+bool hkl_unicode() {
+    return hkl_cell_load(ref hkl_console_plain) == 0;
+}
+
+// Sets that. What was written so far goes out the way it was until now.
+void hkl_set_unicode(copy bool on) {
+    hkl_flush();
+    hkl_cell_store(ref hkl_console_plain, if on { 0; } else { 1; });
+}
+
+// From now on "\n" is written to the output as it is, also to a console.
+void hkl_set_out_plain() {
+    hkl_cell_store(ref hkl_out_plain, 1);
+}
+
+when windows {
+    // The start of a character that was written to the output, and to the error output,
+    // and whose end has not come yet: up to 3 bytes, the first one lowest, and above
+    // them (from bit 24 on) how many there are.
+    private Cell<int> hkl_out_started;
+    private Cell<int> hkl_err_started;
+    // Held by the task that is writing to a console, whichever output it is.
+    private Cell<int> hkl_console_lock;
+    // 1 once the end of the program is set up to show what is left of the two above.
+    private Cell<int> hkl_console_ending;
+
+    private ptr<int> hkl_started_of(copy int32 file) {
+        if file == 1 {
+            return hkl_at(ref hkl_out_started);
+        }
+        return hkl_at(ref hkl_err_started);
+    }
+
+    // The console behind a file of the C library, or the null pointer if it is none.
+    ptr<uint8> hkl_console_of(copy int32 file) {
+        if unsafe { win_is_device(copy file); } == 0 {
+            return 0 as ptr<uint8>;
+        }
+        ptr<uint8> handle = unsafe { win_file_handle(copy file); } as ptr<uint8>;
+        mut uint32 setting = 0;
+        // `NUL` is a device as well, and no console.
+        if unsafe { win_console_mode(copy handle, (borrow setting) as ptr<uint32>); } == 0 {
+            return 0 as ptr<uint8>;
+        }
+        return handle;
+    }
+
+    // Writes `count` bytes of text to the console behind `file`. Gives false, with
+    // nothing of them written, if they go out as they are: `file` is no console, or the
+    // program does not want its text as Unicode.
+    private bool hkl_console_write(copy int32 file, copy ptr<uint8> data, copy int count) {
+        ptr<int> started = hkl_started_of(copy file);
+        mut ptr<uint8> console = 0 as ptr<uint8>;
+        if hkl_unicode() {
+            console = hkl_console_of(copy file);
+        }
+        if (console as int) != 0 {
+            hkl_spin_lock(hkl_at(ref hkl_console_lock));
+            hkl_console_text(copy console, copy started, copy data, copy count, file == 1 && hkl_cell_load(ref hkl_out_plain) != 0);
+            hkl_spin_unlock(hkl_at(ref hkl_console_lock));
+            return true;
+        }
+        // The start of a character that waits since the text was still Unicode goes out
+        // before what follows it.
+        if unsafe { atomic_load(copy started); } != 0 {
+            hkl_spin_lock(hkl_at(ref hkl_console_lock));
+            int waiting = unsafe { atomic_swap(copy started, 0); };
+            mut uint8[3] bytes = [(waiting & 255) as uint8, (waiting >> 8 & 255) as uint8, (waiting >> 16 & 255) as uint8];
+            if waiting != 0 {
+                hkl_write_bytes(copy file, (borrow bytes) as ptr<uint8>, waiting >> 24);
+            }
+            hkl_spin_unlock(hkl_at(ref hkl_console_lock));
+        }
+        return false;
+    }
+
+    // The same for a task that holds the lock of the consoles. The text is put together
+    // in UTF-16 on the stack and handed over in parts, none of which ends inside of a
+    // character. Nothing is allocated: a program that gives up says why this way.
+    // Where bytes are not UTF-8, the console shows U+FFFD, once for the longest start
+    // of a character there is. `plain`: "\n" is not written as "\r\n", which the C
+    // library does on the way to a file.
+    private void hkl_console_text(copy ptr<uint8> console, copy ptr<int> started, copy ptr<uint8> data, copy int count, copy bool plain) {
+        mut uint16[2048] units = [0; 2048];
+        mut int used = 0;
+        // What waits is read once more, in front of the new bytes: at the places below 0.
+        int waiting = unsafe { atomic_swap(copy started, 0); };
+        int held = waiting >> 24;
+        mut int i = 0 - held;
+        // The character being read: where it starts, what is known of its number, how
+        // many bytes are missing, and between which numbers the next one is.
+        mut int start = copy i;
+        mut int code = 0;
+        mut int missing = 0;
+        mut int low = 128;
+        mut int high = 191;
+        while i < count {
+            int byte = if i < 0 { waiting >> (held + i) * 8 & 255; } else { unsafe { data[i] as int; }; };
+            // The number of a character that is complete, or -1.
+            mut int whole = -1;
+            if missing == 0 {
+                start = copy i;
+                i += 1;
+                low = 128;
+                high = 191;
+                if byte < 128 {
+                    whole = copy byte;
+                } else if byte >= 194 && byte <= 223 {
+                    code = byte - 192;
+                    missing = 1;
+                } else if byte >= 224 && byte <= 239 {
+                    // Not what fits in two bytes, and no half of a pair of UTF-16.
+                    code = byte - 224;
+                    missing = 2;
+                    if byte == 224 {
+                        low = 160;
+                    } else if byte == 237 {
+                        high = 159;
+                    }
+                } else if byte >= 240 && byte <= 244 {
+                    // Not what fits in three bytes, and nothing above U+10FFFF.
+                    code = byte - 240;
+                    missing = 3;
+                    if byte == 240 {
+                        low = 144;
+                    } else if byte == 244 {
+                        high = 143;
+                    }
+                } else {
+                    whole = 65533;
+                }
+            } else if byte < low || byte > high {
+                // The character broke off. This byte is looked at again, as a first one.
+                missing = 0;
+                whole = 65533;
+            } else {
+                i += 1;
+                code = code * 64 + (byte - 128);
+                missing -= 1;
+                low = 128;
+                high = 191;
+                if missing == 0 {
+                    whole = copy code;
+                }
+            }
+            if whole < 0 {
+                continue;
+            }
+            if used > 2046 {
+                if !hkl_console_units(copy console, (borrow units) as ptr<uint8>, copy used) {
+                    return;
+                }
+                used = 0;
+            }
+            if whole >= 65536 {
+                units[used] = (55296 + (whole - 65536) / 1024) as uint16;
+                units[used + 1] = (56320 + (whole - 65536) % 1024) as uint16;
+                used += 2;
+            } else {
+                if whole == 10 && !plain {
+                    units[used] = 13;
+                    used += 1;
+                }
+                units[used] = whole as uint16;
+                used += 1;
+            }
+        }
+        if !hkl_console_units(copy console, (borrow units) as ptr<uint8>, copy used) || missing == 0 {
+            return;
+        }
+        // The character goes on in what is written next.
+        mut int kept = (count - start) << 24;
+        for (int k in start..count) {
+            int byte = if k < 0 { waiting >> (held + k) * 8 & 255; } else { unsafe { data[k] as int; }; };
+            kept = kept | byte << (k - start) * 8;
+        }
+        unsafe { atomic_store(copy started, copy kept); }
+        if hkl_cell_swap(ref hkl_console_ending, 1) == 0 {
+            unsafe {
+                atexit(hkl_finish);
+            }
+        }
+    }
+
+    // Hands numbers of UTF-16 to a console, all of them. False if it takes no more.
+    private bool hkl_console_units(copy ptr<uint8> console, copy ptr<uint8> units, copy int count) {
+        mut int done = 0;
+        while done < count {
+            mut uint32 written = 0;
+            ptr<uint8> rest = ((units as int) + done * 2) as ptr<uint8>;
+            int32 worked = unsafe { win_console_write(copy console, copy rest, (count - done) as uint32, (borrow written) as ptr<uint32>, 0 as ptr<uint8>); };
+            if worked == 0 || written == 0 {
+                return false;
+            }
+            done += written as int;
+        }
+        return true;
+    }
+
+    // Nothing follows any more: a character that was started and whose end never came
+    // is shown as U+FFFD.
+    private void hkl_console_end(copy int32 file) {
+        if unsafe { atomic_load(hkl_started_of(copy file)); } == 0 {
+            return;
+        }
+        ptr<uint8> console = hkl_console_of(copy file);
+        hkl_spin_lock(hkl_at(ref hkl_console_lock));
+        int waiting = unsafe { atomic_swap(hkl_started_of(copy file), 0); };
+        if waiting != 0 && (console as int) != 0 {
+            mut uint16 unit = 65533;
+            hkl_console_units(copy console, (borrow unit) as ptr<uint8>, 1);
+        }
+        hkl_spin_unlock(hkl_at(ref hkl_console_lock));
+    }
+} else {
+    // A console takes UTF-8 on this system, like any file.
+    private bool hkl_console_write(copy int32 file, copy ptr<uint8> data, copy int count) {
+        return false;
+    }
+
+    private void hkl_console_end(copy int32 file) {
+    }
+}
+
+// What is done when the program ends: what was written goes out, all of it.
+private void hkl_finish() {
+    hkl_flush();
+    hkl_console_end(1);
+    hkl_console_end(2);
+}
+
+// Writes `count` bytes to an output of the program, all of them: as text if it is a
+// console of Windows, else as they are. Everything a program writes to its outputs
+// comes through here.
 private void hkl_write_all(copy int32 file, copy ptr<uint8> data, copy int count) {
+    if !hkl_console_write(copy file, copy data, copy count) {
+        hkl_write_bytes(copy file, copy data, copy count);
+    }
+}
+
+// Hands `count` bytes to a file of the system, all of them.
+private void hkl_write_bytes(copy int32 file, copy ptr<uint8> data, copy int count) {
     mut int done = 0;
     while done < count {
         ptr<uint8> rest = ((data as int) + done) as ptr<uint8>;
-        mut int written = unsafe { write_bytes(copy file, copy rest, (count - done) as uint64); };
-        // On Windows the answer has 32 bits.
-        if on_windows() {
-            written = (written as int32) as int;
-        }
+        int written = unsafe { write_bytes(copy file, copy rest, (count - done) as uint64); } as int;
         if written <= 0 {
             return;
         }
@@ -1037,7 +1288,7 @@ private void hkl_out_held(copy ptr<uint8> data, copy int count) {
         }
         hkl_cell_store(ref hkl_out_buffer, made as int);
         unsafe {
-            atexit(hkl_flush);
+            atexit(hkl_finish);
         }
     }
     int buffer = hkl_cell_load(ref hkl_out_buffer);
@@ -1307,24 +1558,36 @@ private void hkl_library_pin() {
         return;
     }
     // Any address inside the library names it.
-    ptr<uint8> inside = str_start("hkl");
-    if on_windows() {
+    hkl_library_hold(str_start("hkl"));
+}
+
+// Keeps the library that `inside` is an address in loaded until the program ends.
+when windows {
+    private void hkl_library_hold(copy ptr<uint8> inside) {
         mut int handle = 0;
         // 1: kept until the program ends, 4: found by an address in it.
         unsafe {
             win_module_handle(5, copy inside, (borrow handle) as ptr<uint8>);
         }
-    } else {
+    }
+} else {
+    private void hkl_library_hold(copy ptr<uint8> inside) {
         // What `dladdr` says: the path of the file first.
         mut int[4] info = [0; 4];
         unsafe {
             if hkl_dladdr(copy inside, (borrow info) as ptr<uint8>) != 0 && info[0] != 0 {
-                // Loaded at once, and never unloaded.
-                int32 flags = if on_macos() { 130; } else { 4098; };
-                hkl_dlopen(info[0] as ptr<uint8>, copy flags);
+                hkl_dlopen(info[0] as ptr<uint8>, copy hkl_keep_loaded);
             }
         }
     }
+}
+
+// What `dlopen` is told for a library that is loaded at once and never unloaded:
+// `RTLD_NOW | RTLD_NODELETE`.
+when macos {
+    private const int32 hkl_keep_loaded = 130;
+} else when linux {
+    private const int32 hkl_keep_loaded = 4098;
 }
 
 private int hkl_arg_count() {
@@ -1337,21 +1600,7 @@ private ptr<str> hkl_arg_list() {
     if known != 0 {
         return known as ptr<str>;
     }
-    int argc = hkl_arg_count();
-    mut ptr<str> texts = null<str>;
-    if on_windows() && argc > 0 {
-        texts = hkl_windows_args();
-    } else {
-        ptr<ptr<uint8>> argv = hkl_cell_load(ref hkl_argv) as ptr<ptr<uint8>>;
-        int count = if argc > 0 { argc; } else { 1; };
-        texts = unsafe { malloc((count * size_of::<str>()) as uint64); } as ptr<str>;
-        for (int i in 0..argc) {
-            unsafe {
-                ptr<uint8> word = copy argv[i];
-                texts[i] = str_from(copy word, strlen(copy word) as int);
-            }
-        }
-    }
+    ptr<str> texts = hkl_system_args(hkl_arg_count());
     // Two tasks may get here together: the list of the first one stays.
     if !hkl_cell_replace(ref hkl_arg_texts, 0, texts as int) {
         unsafe {
@@ -1361,168 +1610,191 @@ private ptr<str> hkl_arg_list() {
     return hkl_cell_load(ref hkl_arg_texts) as ptr<str>;
 }
 
-// The words of the command line on Windows, in UTF-8: what `main` gets there is in the
-// code page of the system. They are split as the C library of Windows splits them for
-// `main`, and `hkl_arg_count` is set to how many there are.
-private ptr<str> hkl_windows_args() {
-    // Asked only under `on_windows()`, which the compiler decides for the target: so a
-    // program for another system does not name the function of Windows even when it
-    // is built without optimizing (`--debug`), and links there.
-    mut ptr<uint16> line = null<uint16>;
-    if on_windows() {
-        line = unsafe { win_command_line(); };
-    }
-    mut int length = 0;
-    while unsafe { line[length] != 0; } {
-        length += 1;
-    }
-    // No word is longer than the line, and there are no more words than numbers in
-    // it. A number of UTF-16 takes at most 3 bytes of UTF-8.
-    ptr<uint16> word = unsafe { malloc(((length + 1) * 2) as uint64); } as ptr<uint16>;
-    ptr<uint8> bytes = unsafe { malloc((length * 3 + 1) as uint64); };
-    ptr<str> texts = unsafe { malloc(((length + 1) * size_of::<str>()) as uint64); } as ptr<str>;
-    if (word as int) == 0 || (bytes as int) == 0 || (texts as int) == 0 {
-        hkl_stop("out of memory");
-    }
-    mut int used = 0;
-    mut int words = 0;
-    // The program: everything up to a blank outside of quotes, without the quotes.
-    mut int at = 0;
-    mut int filled = 0;
-    mut bool quoted = false;
-    while true {
-        uint16 c = unsafe { copy line[at]; };
-        if c == 0 || (!quoted && (c == 32 || c == 9)) {
-            break;
-        }
-        at += 1;
-        if c == 34 {
-            quoted = !quoted;
-        } else {
-            unsafe {
-                word[filled] = copy c;
-            }
-            filled += 1;
+// The `argc` words that `main` was given, as texts, in a list that is never given back.
+private ptr<str> hkl_main_args(copy int argc) {
+    ptr<ptr<uint8>> argv = hkl_cell_load(ref hkl_argv) as ptr<ptr<uint8>>;
+    int count = if argc > 0 { argc; } else { 1; };
+    ptr<str> texts = unsafe { malloc((count * size_of::<str>()) as uint64); } as ptr<str>;
+    for (int i in 0..argc) {
+        unsafe {
+            ptr<uint8> word = copy argv[i];
+            texts[i] = str_from(copy word, strlen(copy word) as int);
         }
     }
-    ptr<uint8> first = ((bytes as int) + used) as ptr<uint8>;
-    int first_size = hkl_utf16_to_utf8(copy word, copy filled, copy first);
-    unsafe {
-        texts[words] = str_from(copy first, copy first_size);
+    return texts;
+}
+
+// The words of the command line as texts. On Windows what `main` gets is in the code
+// page of the system, so they are taken from the command line in UTF-16 instead.
+when windows {
+    private ptr<str> hkl_system_args(copy int argc) {
+        if argc > 0 {
+            return hkl_windows_args();
+        }
+        return hkl_main_args(copy argc);
     }
-    used += first_size;
-    words += 1;
-    // The others: 2n backslashes before a quote are n backslashes and the quote opens
-    // or closes, 2n + 1 are n and a quote; two quotes inside quotes are one quote.
-    // Other backslashes are themselves.
-    quoted = false;
-    while true {
-        while unsafe { line[at] == 32 || line[at] == 9; } {
-            at += 1;
+
+    // The words of the command line on Windows, in UTF-8. They are split as the C
+    // library of Windows splits them for `main`, and `hkl_arg_count` is set to how
+    // many there are.
+    private ptr<str> hkl_windows_args() {
+        ptr<uint16> line = unsafe { win_command_line(); };
+        mut int length = 0;
+        while unsafe { line[length] != 0; } {
+            length += 1;
         }
-        if unsafe { line[at] == 0; } {
-            break;
+        // No word is longer than the line, and there are no more words than numbers in
+        // it. A number of UTF-16 takes at most 3 bytes of UTF-8.
+        ptr<uint16> word = unsafe { malloc(((length + 1) * 2) as uint64); } as ptr<uint16>;
+        ptr<uint8> bytes = unsafe { malloc((length * 3 + 1) as uint64); };
+        ptr<str> texts = unsafe { malloc(((length + 1) * size_of::<str>()) as uint64); } as ptr<str>;
+        if (word as int) == 0 || (bytes as int) == 0 || (texts as int) == 0 {
+            hkl_stop("out of memory");
         }
-        filled = 0;
+        mut int used = 0;
+        mut int words = 0;
+        // The program: everything up to a blank outside of quotes, without the quotes.
+        mut int at = 0;
+        mut int filled = 0;
+        mut bool quoted = false;
         while true {
-            mut bool keep = true;
-            mut int slashes = 0;
-            while unsafe { line[at] == 92; } {
-                at += 1;
-                slashes += 1;
-            }
-            if unsafe { line[at] == 34; } {
-                if slashes % 2 == 0 {
-                    if quoted && unsafe { line[at + 1] == 34; } {
-                        at += 1;
-                    } else {
-                        keep = false;
-                        quoted = !quoted;
-                    }
-                }
-                slashes = slashes / 2;
-            }
-            for (int k in 0..slashes) {
-                unsafe {
-                    word[filled] = 92;
-                }
-                filled += 1;
-            }
             uint16 c = unsafe { copy line[at]; };
             if c == 0 || (!quoted && (c == 32 || c == 9)) {
                 break;
             }
-            if keep {
+            at += 1;
+            if c == 34 {
+                quoted = !quoted;
+            } else {
                 unsafe {
                     word[filled] = copy c;
                 }
                 filled += 1;
             }
-            at += 1;
         }
-        ptr<uint8> start = ((bytes as int) + used) as ptr<uint8>;
-        int size = hkl_utf16_to_utf8(copy word, copy filled, copy start);
+        ptr<uint8> first = ((bytes as int) + used) as ptr<uint8>;
+        int first_size = hkl_utf16_to_utf8(copy word, copy filled, copy first);
         unsafe {
-            texts[words] = str_from(copy start, copy size);
+            texts[words] = str_from(copy first, copy first_size);
         }
-        used += size;
+        used += first_size;
         words += 1;
-    }
-    unsafe {
-        free(word as ptr<uint8>);
-    }
-    hkl_cell_store(ref hkl_argc, copy words);
-    return texts;
-}
-
-// Writes the `count` numbers of UTF-16 at `from` as UTF-8 to `to`, and gives how many
-// bytes that took. Half of a pair that stands alone becomes U+FFFD.
-private int hkl_utf16_to_utf8(copy ptr<uint16> from, copy int count, copy ptr<uint8> to) {
-    mut int i = 0;
-    mut int size = 0;
-    while i < count {
-        mut int code = unsafe { from[i] as int; };
-        i += 1;
-        if code >= 55296 && code <= 57343 {
-            // 0xD800 to 0xDBFF and 0xDC00 to 0xDFFF right behind it: a pair.
-            mut int second = 0;
-            if code <= 56319 && i < count {
-                second = unsafe { from[i] as int; };
+        // The others: 2n backslashes before a quote are n backslashes and the quote opens
+        // or closes, 2n + 1 are n and a quote; two quotes inside quotes are one quote.
+        // Other backslashes are themselves.
+        quoted = false;
+        while true {
+            while unsafe { line[at] == 32 || line[at] == 9; } {
+                at += 1;
             }
-            if second >= 56320 && second <= 57343 {
-                code = 65536 + (code - 55296) * 1024 + (second - 56320);
-                i += 1;
-            } else {
-                code = 65533;
+            if unsafe { line[at] == 0; } {
+                break;
             }
+            filled = 0;
+            while true {
+                mut bool keep = true;
+                mut int slashes = 0;
+                while unsafe { line[at] == 92; } {
+                    at += 1;
+                    slashes += 1;
+                }
+                if unsafe { line[at] == 34; } {
+                    if slashes % 2 == 0 {
+                        if quoted && unsafe { line[at + 1] == 34; } {
+                            at += 1;
+                        } else {
+                            keep = false;
+                            quoted = !quoted;
+                        }
+                    }
+                    slashes = slashes / 2;
+                }
+                for (int k in 0..slashes) {
+                    unsafe {
+                        word[filled] = 92;
+                    }
+                    filled += 1;
+                }
+                uint16 c = unsafe { copy line[at]; };
+                if c == 0 || (!quoted && (c == 32 || c == 9)) {
+                    break;
+                }
+                if keep {
+                    unsafe {
+                        word[filled] = copy c;
+                    }
+                    filled += 1;
+                }
+                at += 1;
+            }
+            ptr<uint8> start = ((bytes as int) + used) as ptr<uint8>;
+            int size = hkl_utf16_to_utf8(copy word, copy filled, copy start);
+            unsafe {
+                texts[words] = str_from(copy start, copy size);
+            }
+            used += size;
+            words += 1;
         }
         unsafe {
-            if code < 128 {
-                to[size] = code as uint8;
-                size += 1;
-            } else {
-                if code < 2048 {
-                    to[size] = (192 + code / 64) as uint8;
-                    to[size + 1] = (128 + code % 64) as uint8;
-                    size += 2;
+            free(word as ptr<uint8>);
+        }
+        hkl_cell_store(ref hkl_argc, copy words);
+        return texts;
+    }
+
+    // Writes the `count` numbers of UTF-16 at `from` as UTF-8 to `to`, and gives how many
+    // bytes that took. Half of a pair that stands alone becomes U+FFFD.
+    int hkl_utf16_to_utf8(copy ptr<uint16> from, copy int count, copy ptr<uint8> to) {
+        mut int i = 0;
+        mut int size = 0;
+        while i < count {
+            mut int code = unsafe { from[i] as int; };
+            i += 1;
+            if code >= 55296 && code <= 57343 {
+                // 0xD800 to 0xDBFF and 0xDC00 to 0xDFFF right behind it: a pair.
+                mut int second = 0;
+                if code <= 56319 && i < count {
+                    second = unsafe { from[i] as int; };
+                }
+                if second >= 56320 && second <= 57343 {
+                    code = 65536 + (code - 55296) * 1024 + (second - 56320);
+                    i += 1;
                 } else {
-                    if code < 65536 {
-                        to[size] = (224 + code / 4096) as uint8;
-                        to[size + 1] = (128 + code / 64 % 64) as uint8;
-                        to[size + 2] = (128 + code % 64) as uint8;
-                        size += 3;
+                    code = 65533;
+                }
+            }
+            unsafe {
+                if code < 128 {
+                    to[size] = code as uint8;
+                    size += 1;
+                } else {
+                    if code < 2048 {
+                        to[size] = (192 + code / 64) as uint8;
+                        to[size + 1] = (128 + code % 64) as uint8;
+                        size += 2;
                     } else {
-                        to[size] = (240 + code / 262144) as uint8;
-                        to[size + 1] = (128 + code / 4096 % 64) as uint8;
-                        to[size + 2] = (128 + code / 64 % 64) as uint8;
-                        to[size + 3] = (128 + code % 64) as uint8;
-                        size += 4;
+                        if code < 65536 {
+                            to[size] = (224 + code / 4096) as uint8;
+                            to[size + 1] = (128 + code / 64 % 64) as uint8;
+                            to[size + 2] = (128 + code % 64) as uint8;
+                            size += 3;
+                        } else {
+                            to[size] = (240 + code / 262144) as uint8;
+                            to[size + 1] = (128 + code / 4096 % 64) as uint8;
+                            to[size + 2] = (128 + code / 64 % 64) as uint8;
+                            to[size + 3] = (128 + code % 64) as uint8;
+                            size += 4;
+                        }
                     }
                 }
             }
         }
+        return size;
     }
-    return size;
+} else {
+    private ptr<str> hkl_system_args(copy int argc) {
+        return hkl_main_args(copy argc);
+    }
 }
 
 // The words the program was started with. The first one is the program itself.
@@ -1694,84 +1966,13 @@ private ptr<uint8> hkl_sys_init(copy ptr<uint8> room) {
             room[i] = 0;
         }
     }
-    if !on_windows() {
-        unsafe {
-            pthread_mutex_init(copy room, 0 as ptr<uint8>);
-            pthread_cond_init(((room as int) + 128) as ptr<uint8>, 0 as ptr<uint8>);
-        }
-    }
+    hkl_sys_setup(copy room);
     return room;
 }
 
 void hkl_sys_free(copy ptr<uint8> room) {
-    if !on_windows() {
-        unsafe {
-            pthread_cond_destroy(((room as int) + 128) as ptr<uint8>);
-            pthread_mutex_destroy(copy room);
-        }
-    }
+    hkl_sys_end(copy room);
     hkl_dealloc(copy room);
-}
-
-void hkl_sys_lock(copy ptr<uint8> room) {
-    if on_windows() {
-        unsafe {
-            win_lock(copy room);
-        }
-    } else {
-        unsafe {
-            pthread_mutex_lock(copy room);
-        }
-    }
-}
-
-void hkl_sys_unlock(copy ptr<uint8> room) {
-    if on_windows() {
-        unsafe {
-            win_unlock(copy room);
-        }
-    } else {
-        unsafe {
-            pthread_mutex_unlock(copy room);
-        }
-    }
-}
-
-// Lets go of the lock, waits until another task wakes this one, and takes the lock
-// again. It may come back without a reason: the caller looks again and waits again.
-void hkl_sys_wait(copy ptr<uint8> room) {
-    ptr<uint8> place = ((room as int) + 128) as ptr<uint8>;
-    if on_windows() {
-        unsafe {
-            win_sleep_at(copy place, copy room, 4294967295, 0);
-        }
-    } else {
-        unsafe {
-            pthread_cond_wait(copy place, copy room);
-        }
-    }
-}
-
-// The same, but for `milliseconds` at most.
-void hkl_sys_wait_for(copy ptr<uint8> room, copy int milliseconds) {
-    ptr<uint8> place = ((room as int) + 128) as ptr<uint8>;
-    if on_windows() {
-        unsafe {
-            win_sleep_at(copy place, copy room, milliseconds as uint32, 0);
-        }
-    } else {
-        // On the stack: a thread that waits for work is no task, and must not touch
-        // the count of what is allocated.
-        mut int[2] spec = [0; 2];
-        ptr<int> until = (borrow spec[0]) as ptr<int>;
-        unsafe {
-            hkl_time_now(until as ptr<uint8>, 1);
-            int nanos = ((until as ptr<int32>)[2] as int) + (milliseconds % 1000) * 1000000;
-            until[0] = until[0] + milliseconds / 1000 + nanos / 1000000000;
-            until[1] = nanos % 1000000000;
-            pthread_cond_timedwait(copy place, copy room, until as ptr<uint8>);
-        }
-    }
 }
 
 // Milliseconds since the start of 1970.
@@ -1786,14 +1987,106 @@ int hkl_now_ms() {
     return seconds * 1000 + (nanos as int) / 1000000;
 }
 
-// Wakes every task that waits at this lock.
-void hkl_sys_wake(copy ptr<uint8> room) {
-    ptr<uint8> place = ((room as int) + 128) as ptr<uint8>;
-    if on_windows() {
+// The lock of the system and the place to wait at, in 256 bytes that start as zero:
+// `hkl_sys_setup` makes them ready and `hkl_sys_end` ends them, without giving back
+// the bytes. `hkl_sys_lock` takes the lock and `hkl_sys_unlock` lets go of it.
+// `hkl_sys_wait` lets go of the lock, waits until another task wakes this one, and
+// takes the lock again; it may come back without a reason, and the caller looks again
+// and waits again. `hkl_sys_wait_for` does the same for `milliseconds` at most.
+// `hkl_sys_wake` wakes every task that waits at the lock.
+when windows {
+    // A lock of Windows (SRW) at the start, and its place to wait at (a condition
+    // variable) at byte 128: both are ready when they are zero, and need nothing to end.
+    private void hkl_sys_setup(copy ptr<uint8> room) {
+    }
+
+    private void hkl_sys_end(copy ptr<uint8> room) {
+    }
+
+    void hkl_sys_lock(copy ptr<uint8> room) {
+        unsafe {
+            win_lock(copy room);
+        }
+    }
+
+    void hkl_sys_unlock(copy ptr<uint8> room) {
+        unsafe {
+            win_unlock(copy room);
+        }
+    }
+
+    void hkl_sys_wait(copy ptr<uint8> room) {
+        ptr<uint8> place = ((room as int) + 128) as ptr<uint8>;
+        unsafe {
+            win_sleep_at(copy place, copy room, 4294967295, 0);
+        }
+    }
+
+    void hkl_sys_wait_for(copy ptr<uint8> room, copy int milliseconds) {
+        ptr<uint8> place = ((room as int) + 128) as ptr<uint8>;
+        unsafe {
+            win_sleep_at(copy place, copy room, milliseconds as uint32, 0);
+        }
+    }
+
+    void hkl_sys_wake(copy ptr<uint8> room) {
+        ptr<uint8> place = ((room as int) + 128) as ptr<uint8>;
         unsafe {
             win_wake_all(copy place);
         }
-    } else {
+    }
+} else {
+    // A mutex of `pthread` at the start, and a condition at byte 128.
+    private void hkl_sys_setup(copy ptr<uint8> room) {
+        unsafe {
+            pthread_mutex_init(copy room, 0 as ptr<uint8>);
+            pthread_cond_init(((room as int) + 128) as ptr<uint8>, 0 as ptr<uint8>);
+        }
+    }
+
+    private void hkl_sys_end(copy ptr<uint8> room) {
+        unsafe {
+            pthread_cond_destroy(((room as int) + 128) as ptr<uint8>);
+            pthread_mutex_destroy(copy room);
+        }
+    }
+
+    void hkl_sys_lock(copy ptr<uint8> room) {
+        unsafe {
+            pthread_mutex_lock(copy room);
+        }
+    }
+
+    void hkl_sys_unlock(copy ptr<uint8> room) {
+        unsafe {
+            pthread_mutex_unlock(copy room);
+        }
+    }
+
+    void hkl_sys_wait(copy ptr<uint8> room) {
+        ptr<uint8> place = ((room as int) + 128) as ptr<uint8>;
+        unsafe {
+            pthread_cond_wait(copy place, copy room);
+        }
+    }
+
+    void hkl_sys_wait_for(copy ptr<uint8> room, copy int milliseconds) {
+        ptr<uint8> place = ((room as int) + 128) as ptr<uint8>;
+        // On the stack: a thread that waits for work is no task, and must not touch
+        // the count of what is allocated.
+        mut int[2] spec = [0; 2];
+        ptr<int> until = (borrow spec[0]) as ptr<int>;
+        unsafe {
+            hkl_time_now(until as ptr<uint8>, 1);
+            int nanos = ((until as ptr<int32>)[2] as int) + (milliseconds % 1000) * 1000000;
+            until[0] = until[0] + milliseconds / 1000 + nanos / 1000000000;
+            until[1] = nanos % 1000000000;
+            pthread_cond_timedwait(copy place, copy room, until as ptr<uint8>);
+        }
+    }
+
+    void hkl_sys_wake(copy ptr<uint8> room) {
+        ptr<uint8> place = ((room as int) + 128) as ptr<uint8>;
         unsafe {
             pthread_cond_broadcast(copy place);
         }
@@ -2055,11 +2348,8 @@ private ptr<uint8> hkl_task_run(copy ptr<uint8> given) {
         }
         if ended {
             hkl_sys_unlock(copy room);
+            hkl_sys_end(copy room);
             unsafe {
-                if !on_windows() {
-                    pthread_cond_destroy(((room as int) + 128) as ptr<uint8>);
-                    pthread_mutex_destroy(copy room);
-                }
                 free(copy room);
                 free(worker as ptr<uint8>);
             }
@@ -2133,15 +2423,7 @@ void hkl_group_start(ref Group tasks, copy function<void(copy ptr<uint8>)> work,
     }
     // Nothing waits for the thread to end: a task says itself when it is done.
     ptr<uint8> thread = hkl_thread_start(false, launch as ptr<uint8>, copy stack_bytes);
-    if on_windows() {
-        unsafe {
-            win_close_handle(copy thread);
-        }
-    } else {
-        unsafe {
-            pthread_detach(thread as uint64);
-        }
-    }
+    hkl_thread_let_go(copy thread);
 }
 
 // Starts a thread of the system with a stack of `stack_bytes`, 0 for the usual size:
@@ -2151,10 +2433,17 @@ private ptr<uint8> hkl_thread_start(copy bool for_crew, copy ptr<uint8> given, c
     if hkl_cell_load(ref hkl_library_pinning) == 1 {
         hkl_library_pin();
     }
-    mut ptr<uint8> thread = 0 as ptr<uint8>;
-    if on_windows() {
+    return hkl_thread_create(copy for_crew, copy given, copy stack_bytes);
+}
+
+// `hkl_thread_create` starts a thread of the system for `hkl_thread_start`, and stops
+// the program if it cannot. `hkl_thread_let_go` says that nothing waits for a thread
+// to end.
+when windows {
+    private ptr<uint8> hkl_thread_create(copy bool for_crew, copy ptr<uint8> given, copy uint64 stack_bytes) {
         // With this flag the size is how far the stack can grow, not what it starts with.
         uint32 as_limit = if stack_bytes > 0 { 65536; } else { 0; };
+        mut ptr<uint8> thread = 0 as ptr<uint8>;
         if for_crew {
             thread = unsafe { win_create_thread(0 as ptr<uint8>, copy stack_bytes, hkl_crew_run, copy given, copy as_limit, 0 as ptr<uint8>); };
         } else {
@@ -2163,7 +2452,16 @@ private ptr<uint8> hkl_thread_start(copy bool for_crew, copy ptr<uint8> given, c
         if (thread as int) == 0 {
             hkl_stop("a task could not be started");
         }
-    } else {
+        return thread;
+    }
+
+    private void hkl_thread_let_go(copy ptr<uint8> thread) {
+        unsafe {
+            win_close_handle(copy thread);
+        }
+    }
+} else {
+    private ptr<uint8> hkl_thread_create(copy bool for_crew, copy ptr<uint8> given, copy uint64 stack_bytes) {
         ptr<uint8> attributes = hkl_alloc(128);
         mut uint64 id = 0;
         unsafe {
@@ -2183,9 +2481,14 @@ private ptr<uint8> hkl_thread_start(copy bool for_crew, copy ptr<uint8> given, c
             }
         }
         hkl_dealloc(copy attributes);
-        thread = id as ptr<uint8>;
+        return id as ptr<uint8>;
     }
-    return thread;
+
+    private void hkl_thread_let_go(copy ptr<uint8> thread) {
+        unsafe {
+            pthread_detach(thread as uint64);
+        }
+    }
 }
 
 // Runs `work(record)` as a task and waits until it is done: `wait invoke ...`.
@@ -2229,19 +2532,32 @@ private int hkl_thread_count() {
         }
     }
     if count <= 0 {
-        if on_windows() {
-            count = unsafe { win_processor_count(65535); } as int;
-        } else if on_macos() {
-            count = unsafe { hkl_sysconf(58); };
-        } else {
-            count = unsafe { hkl_sysconf(84); };
-        }
+        count = hkl_processor_count();
     }
     if count <= 0 {
         count = 1;
     }
     hkl_cell_store(ref hkl_threads_known, copy count);
     return count;
+}
+
+// How many processors the machine has.
+when windows {
+    private int hkl_processor_count() {
+        // In all groups of processors.
+        return unsafe { win_processor_count(65535); } as int;
+    }
+} else {
+    private int hkl_processor_count() {
+        return unsafe { hkl_sysconf(copy hkl_processors_online); };
+    }
+}
+
+// The question `_SC_NPROCESSORS_ONLN` to `sysconf`.
+when macos {
+    private const int32 hkl_processors_online = 58;
+} else when linux {
+    private const int32 hkl_processors_online = 84;
 }
 
 // What one part of an `invoke for` is handed: the body, and its numbers.

@@ -10,22 +10,22 @@ private extern "C" {
 
 // ----- single bytes -----
 
-public bool is_digit(copy uint8 byte) {
+public compile bool is_digit(copy uint8 byte) {
     return byte >= 48 && byte <= 57;
 }
 
-public bool is_letter(copy uint8 byte) {
+public compile bool is_letter(copy uint8 byte) {
     return (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122);
 }
 
 // A space, a tab or a line break.
-public bool is_space(copy uint8 byte) {
+public compile bool is_space(copy uint8 byte) {
     return byte == 32 || byte == 9 || byte == 10 || byte == 13;
 }
 
 // ----- numbers -----
 
-public String int_to_text(copy int value) {
+public compile String int_to_text(copy int value) {
     mut String out = new String("");
     (borrow out).push_int(copy value);
     return out;
@@ -39,7 +39,7 @@ public String float_to_text(copy float value) {
 
 // The whole number written in `text`, or `none` if `text` is not one or it does not
 // fit an `int`. A leading `-` is allowed; nothing else besides digits is.
-public int? parse_int(ref str text) {
+public compile int? parse_int(ref str text) {
     int length = (ref text).len();
     mut int i = 0;
     mut bool negative = false;
@@ -91,7 +91,7 @@ private int digit_value(copy uint8 byte) {
 // The whole number written in `text` in a base from 2 to 36 (16 for hexadecimal,
 // with the letters in either case), or `none` if `text` is not one or it does not
 // fit an `int`. A leading `-` is allowed; a prefix like `0x` is not.
-public int? parse_int_base(ref str text, copy int base) {
+public compile int? parse_int_base(ref str text, copy int base) {
     if base < 2 || base > 36 {
         panic("parse_int_base: a base is from 2 to 36");
     }
@@ -130,7 +130,7 @@ public int? parse_int_base(ref str text, copy int base) {
 
 // A whole number written in a base from 2 to 36, with lower-case letters for the
 // digits above 9 and a `-` in front of a negative one.
-public String int_to_text_base(copy int value, copy int base) {
+public compile String int_to_text_base(copy int value, copy int base) {
     if base < 2 || base > 36 {
         panic("int_to_text_base: a base is from 2 to 36");
     }
@@ -147,7 +147,7 @@ public String int_to_text_base(copy int value, copy int base) {
 }
 
 // The same for a number without a sign: all 64 bits of it, as for a bit pattern.
-public String uint_to_text_base(copy uint64 value, copy int base) {
+public compile String uint_to_text_base(copy uint64 value, copy int base) {
     if base < 2 || base > 36 {
         panic("uint_to_text_base: a base is from 2 to 36");
     }
@@ -229,7 +229,7 @@ public float? parse_float(ref str text) {
 
 // ----- looking into text -----
 
-public bool starts_with(ref str text, ref str prefix) {
+public compile bool starts_with(ref str text, ref str prefix) {
     int length = (ref prefix).len();
     if (ref text).len() < length {
         return false;
@@ -237,7 +237,7 @@ public bool starts_with(ref str text, ref str prefix) {
     return text[0..length] == prefix;
 }
 
-public bool ends_with(ref str text, ref str suffix) {
+public compile bool ends_with(ref str text, ref str suffix) {
     int length = (ref suffix).len();
     int total = (ref text).len();
     if total < length {
@@ -247,7 +247,7 @@ public bool ends_with(ref str text, ref str suffix) {
 }
 
 // Where `part` first occurs in `text`, counted in bytes.
-public int? find(ref str text, ref str part) {
+public compile int? find(ref str text, ref str part) {
     int length = (ref part).len();
     int last = (ref text).len() - length;
     for (int i in 0..(last + 1)) {
@@ -259,7 +259,7 @@ public int? find(ref str text, ref str part) {
 }
 
 // Where `part` last occurs in `text`, counted in bytes.
-public int? find_last(ref str text, ref str part) {
+public compile int? find_last(ref str text, ref str part) {
     int length = (ref part).len();
     mut int i = (ref text).len() - length;
     while i >= 0 {
@@ -273,7 +273,7 @@ public int? find_last(ref str text, ref str part) {
 
 // How many times `part` occurs in `text`, each occurrence starting behind the one
 // before. An empty `part` occurs no times.
-public int occurrences(ref str text, ref str part) {
+public compile int occurrences(ref str text, ref str part) {
     int length = (ref part).len();
     if length == 0 {
         return 0;
@@ -293,7 +293,7 @@ public int occurrences(ref str text, ref str part) {
 }
 
 // Whether two texts are the same when the case of the ASCII letters does not count.
-public bool equal_ignoring_case(ref str first, ref str second) {
+public compile bool equal_ignoring_case(ref str first, ref str second) {
     int length = (ref first).len();
     if (ref second).len() != length {
         return false;
@@ -314,7 +314,7 @@ public bool equal_ignoring_case(ref str first, ref str second) {
     return true;
 }
 
-public bool contains(ref str text, ref str part) {
+public compile bool contains(ref str text, ref str part) {
     return switch by find(ref text, ref part) {
         some => true,
         none => false,
@@ -322,7 +322,7 @@ public bool contains(ref str text, ref str part) {
 }
 
 // `text` without the spaces, tabs and line breaks at both ends.
-public str trim(ref str text) {
+public compile str trim(ref str text) {
     mut int start = 0;
     mut int end = (ref text).len();
     while start < end && is_space(copy text[start]) {
@@ -335,7 +335,7 @@ public str trim(ref str text) {
 }
 
 // `text` without the spaces, tabs and line breaks at its start.
-public str trim_start(ref str text) {
+public compile str trim_start(ref str text) {
     mut int start = 0;
     int end = (ref text).len();
     while start < end && is_space(copy text[start]) {
@@ -345,7 +345,7 @@ public str trim_start(ref str text) {
 }
 
 // `text` without the spaces, tabs and line breaks at its end.
-public str trim_end(ref str text) {
+public compile str trim_end(ref str text) {
     mut int end = (ref text).len();
     while end > 0 && is_space(copy text[end - 1]) {
         end -= 1;
@@ -355,7 +355,7 @@ public str trim_end(ref str text) {
 
 // The parts of `text` between occurrences of the text `separator`, which is not
 // empty. They are views of `text`.
-public List<str> split_on(ref str text, ref str separator) {
+public compile List<str> split_on(ref str text, ref str separator) {
     int width = (ref separator).len();
     if width == 0 {
         panic("split_on: the separator is empty");
@@ -380,7 +380,7 @@ public List<str> split_on(ref str text, ref str separator) {
 // The lines of `text`, without their line breaks: a line ends with `\n` or `\r\n`.
 // A line break at the very end starts no further line, and an empty text has no
 // lines. They are views of `text`.
-public List<str> lines(ref str text) {
+public compile List<str> lines(ref str text) {
     mut List<str> parts = new List<str>();
     int length = (ref text).len();
     mut int start = 0;
@@ -400,7 +400,7 @@ public List<str> lines(ref str text) {
 // The words of `text`: the parts between spaces, tabs and line breaks, however many
 // of them stand together. The spaces at either end start no empty word, and a text
 // of spaces has no words. They are views of `text`.
-public List<str> words(ref str text) {
+public compile List<str> words(ref str text) {
     mut List<str> parts = new List<str>();
     int length = (ref text).len();
     mut int i = 0;
@@ -420,7 +420,7 @@ public List<str> words(ref str text) {
 }
 
 // The parts of `text` between occurrences of `separator`. They are views of `text`.
-public List<str> split(ref str text, copy uint8 separator) {
+public compile List<str> split(ref str text, copy uint8 separator) {
     mut List<str> parts = new List<str>();
     mut int start = 0;
     int length = (ref text).len();
@@ -436,14 +436,14 @@ public List<str> split(ref str text, copy uint8 separator) {
 
 // ----- building text -----
 
-public String concat(ref str first, ref str second) {
+public compile String concat(ref str first, ref str second) {
     mut String out = new String(ref first);
     (borrow out).push_str(ref second);
     return out;
 }
 
 // The parts written one after the other, with `separator` between them.
-public String join(ref List<str> parts, ref str separator) {
+public compile String join(ref List<str> parts, ref str separator) {
     mut String out = new String("");
     for (int i in 0..(ref parts).len()) {
         if i > 0 {
@@ -456,12 +456,12 @@ public String join(ref List<str> parts, ref str separator) {
 
 // `text` with every occurrence of `part` replaced by `instead`. An empty `part`
 // occurs nowhere.
-public String replace_all(ref str text, ref str part, ref str instead) {
+public compile String replace_all(ref str text, ref str part, ref str instead) {
     return replaced(ref text, ref part, ref instead, false);
 }
 
 // `text` with the first occurrence of `part` replaced by `instead`.
-public String replace_first(ref str text, ref str part, ref str instead) {
+public compile String replace_first(ref str text, ref str part, ref str instead) {
     return replaced(ref text, ref part, ref instead, true);
 }
 
@@ -488,7 +488,7 @@ private String replaced(ref str text, ref str part, ref str instead, copy bool o
 }
 
 // `text` written `times` times in a row.
-public String repeat(ref str text, copy int times) {
+public compile String repeat(ref str text, copy int times) {
     mut String out = new String("");
     if times > 0 {
         (borrow out).reserve(hkl_size_mul((ref text).len(), copy times));
@@ -501,7 +501,7 @@ public String repeat(ref str text, copy int times) {
 
 // `text` with `fill` in front of it until it has `width` characters; a text that is
 // that long already is given as it is.
-public String pad_left(ref str text, copy int width, copy char fill) {
+public compile String pad_left(ref str text, copy int width, copy char fill) {
     mut String out = new String("");
     for (int i in char_count(ref text)..width) {
         (borrow out).push_char(copy fill);
@@ -511,7 +511,7 @@ public String pad_left(ref str text, copy int width, copy char fill) {
 }
 
 // `text` with `fill` behind it until it has `width` characters.
-public String pad_right(ref str text, copy int width, copy char fill) {
+public compile String pad_right(ref str text, copy int width, copy char fill) {
     mut String out = new String(ref text);
     for (int i in char_count(ref text)..width) {
         (borrow out).push_char(copy fill);
@@ -521,7 +521,7 @@ public String pad_right(ref str text, copy int width, copy char fill) {
 
 extend str {
     // An owned copy of this text.
-    public String to_string(ref self) {
+    public compile String to_string(ref self) {
         return new String(ref self);
     }
 
@@ -544,7 +544,7 @@ public type Chars {
 
 extend Chars {
     // The next character, or `none` at the end of the text.
-    public char? next(borrow self) {
+    public compile char? next(borrow self) {
         if self.at >= (ref self.text).len() {
             return none;
         }
@@ -556,12 +556,12 @@ extend Chars {
 
 // The characters of a text: `for (char c in chars(ref text)) { ... }`. Nothing is
 // allocated; `collect` of `std::container` makes a list of them.
-public Chars chars(ref str text) {
+public compile Chars chars(ref str text) {
     return new Chars(copy text, 0);
 }
 
 // How many characters a text has, where `len` counts its bytes.
-public int char_count(ref str text) {
+public compile int char_count(ref str text) {
     mut int count = 0;
     for (int i in 0..(ref text).len()) {
         // Every byte but those that follow the first byte of a character.
@@ -574,7 +574,7 @@ public int char_count(ref str text) {
 
 // A text as UTF-16, the form the functions of Windows take: one or two numbers of
 // 16 bits for every character. No zero is put at the end.
-public List<uint16> to_utf16(ref str text) {
+public compile List<uint16> to_utf16(ref str text) {
     mut List<uint16> out = new List<uint16>();
     for (char c in chars(ref text)) {
         uint32 code = c as uint32;
@@ -591,7 +591,7 @@ public List<uint16> to_utf16(ref str text) {
 
 // The text that UTF-16 stands for. Fails with `Error::InvalidData` where half of a
 // pair stands alone.
-public String! from_utf16(ref uint16[] units) {
+public compile String! from_utf16(ref uint16[] units) {
     switch by utf16_text(ref units, false) {
         some text => { return text; }
         none => { return Error::InvalidData; }
@@ -600,7 +600,7 @@ public String! from_utf16(ref uint16[] units) {
 
 // The text that UTF-16 stands for, with the character U+FFFD in the place of every
 // half of a pair that stands alone.
-public String from_utf16_lossy(ref uint16[] units) {
+public compile String from_utf16_lossy(ref uint16[] units) {
     return utf16_text(ref units, true).or(new String(""));
 }
 
@@ -640,7 +640,7 @@ private String? utf16_text(ref uint16[] units, copy bool mend) {
 }
 
 // ASCII letters in upper case; everything else unchanged.
-public String to_upper(ref str text) {
+public compile String to_upper(ref str text) {
     mut String out = new String("");
     for (int i in 0..(ref text).len()) {
         uint8 byte = copy text[i];
@@ -654,7 +654,7 @@ public String to_upper(ref str text) {
 }
 
 // ASCII letters in lower case; everything else unchanged.
-public String to_lower(ref str text) {
+public compile String to_lower(ref str text) {
     mut String out = new String("");
     for (int i in 0..(ref text).len()) {
         uint8 byte = copy text[i];

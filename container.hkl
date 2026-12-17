@@ -224,7 +224,7 @@ public interface Iterator<T> {
 
 // The smallest and the largest value an iterator hands out, by `<`, or `none` if it
 // hands out none. Of equal ones, the first.
-public T? smallest<T: Ordered, I: Iterator<T>>(move mut I source) {
+public compile T? smallest<T: Ordered, I: Iterator<T>>(move mut I source) {
     mut T? best = (borrow source).next();
     while true {
         switch by (borrow source).next() {
@@ -244,7 +244,7 @@ public T? smallest<T: Ordered, I: Iterator<T>>(move mut I source) {
     return best;
 }
 
-public T? largest<T: Ordered, I: Iterator<T>>(move mut I source) {
+public compile T? largest<T: Ordered, I: Iterator<T>>(move mut I source) {
     mut T? best = (borrow source).next();
     while true {
         switch by (borrow source).next() {
@@ -265,7 +265,7 @@ public T? largest<T: Ordered, I: Iterator<T>>(move mut I source) {
 }
 
 // All values added up with `+`, the first one first, or `none` if there are none.
-public T? total<T: Add, I: Iterator<T>>(move mut I source) {
+public compile T? total<T: Add, I: Iterator<T>>(move mut I source) {
     mut T? sum = (borrow source).next();
     while true {
         switch by (borrow source).next() {
@@ -474,7 +474,7 @@ public type SliceEach<T> {
 
 // An iterator over the elements of a slice, which stay where they are. It hands out
 // a `View` of each: `each(ref numbers[2..5])`, or `each((ref list).as_slice())`.
-public SliceEach<T> each<T>(copy T[] items) {
+public compile SliceEach<T> each<T>(copy T[] items) {
     return SliceEach<T>::over(copy items);
 }
 
@@ -504,7 +504,7 @@ public type SequenceEach<C, T> {
 extend<T, C: Sequence<T>> SequenceEach<C, T> {
     // An iterator over the elements of any sequence, which stay where they are:
     // `SequenceEach<Ring, int>::over(ref ring)`.
-    public SequenceEach<C, T> over(ref C source) {
+    public compile SequenceEach<C, T> over(ref C source) {
         return SequenceEach<C, T> { source = ref source; place = 0; };
     }
 }
@@ -522,7 +522,7 @@ extend<T, C: Sequence<T>> SequenceEach<C, T> with Iterator<View<T>> {
 // The values that the views of `source` look at, copied: for values that can be
 // copied, like numbers. `copied((ref numbers).each())` hands out the numbers
 // themselves.
-public Copied<I, T> copied<T, I: Iterator<View<T>>>(move I source) {
+public compile Copied<I, T> copied<T, I: Iterator<View<T>>>(move I source) {
     return Copied<I, T>::over(move source);
 }
 
