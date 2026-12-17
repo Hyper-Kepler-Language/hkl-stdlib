@@ -86,7 +86,7 @@ public type Random {
 extend Random {
     // A generator for a seed. Every seed is good, 0 too: it is spread over the 256
     // bits by splitmix64, as the authors of the generator advise.
-    public Random new(copy uint64 seed) {
+    public compile Random new(copy uint64 seed) {
         mut uint64 state = copy seed;
         uint64 a = spread(borrow state);
         uint64 b = spread(borrow state);
@@ -102,7 +102,7 @@ extend Random {
     }
 
     // The next 64 random bits.
-    public uint64 next(borrow self) {
+    public compile uint64 next(borrow self) {
         uint64 result = wrapping_mul(turned(wrapping_mul(copy self.s1, 5), 7), 9);
         uint64 shifted = self.s1 << 17;
         self.s2 = self.s2 ^ self.s0;
@@ -128,7 +128,7 @@ extend Random {
 
     // A whole number below `count`, from 0 on, each as likely as the others: the
     // place of one element among `count`. Stops the program if `count` is not above 0.
-    public int next_index(borrow self, copy int count) {
+    public compile int next_index(borrow self, copy int count) {
         if count <= 0 {
             panic("next_index: there is nothing to choose from");
         }
@@ -138,7 +138,7 @@ extend Random {
     // A whole number from `low` up to, but not including, `high`, like the range
     // `low..high`, each as likely as the others. Stops the program if the range is
     // empty.
-    public int next_int(borrow self, copy int low, copy int high) {
+    public compile int next_int(borrow self, copy int low, copy int high) {
         if high <= low {
             panic("next_int: the range is empty");
         }
@@ -150,37 +150,37 @@ extend Random {
 
     // A number from 0 up to, but not including, 1: one of 2 to the power of 53 that
     // are spread evenly.
-    public float next_float(borrow self) {
+    public compile float next_float(borrow self) {
         uint64 bits = (borrow self).next() >> 11;
         return (bits as float) * to_fraction;
     }
 
     // The same as a `float32`: one of 2 to the power of 24.
-    public float32 next_float32(borrow self) {
+    public compile float32 next_float32(borrow self) {
         uint64 bits = (borrow self).next() >> 40;
         return (bits as float32) * to_fraction32;
     }
 
     // A number from `low` up to `high`. Rounding can make it `high` itself when the
     // two are very close.
-    public float next_float_in(borrow self, copy float low, copy float high) {
+    public compile float next_float_in(borrow self, copy float low, copy float high) {
         float part = (borrow self).next_float();
         return low + (high - low) * part;
     }
 
-    public float32 next_float32_in(borrow self, copy float32 low, copy float32 high) {
+    public compile float32 next_float32_in(borrow self, copy float32 low, copy float32 high) {
         float32 part = (borrow self).next_float32();
         return low + (high - low) * part;
     }
 
     // True or false, each half of the time.
-    public bool next_bool(borrow self) {
+    public compile bool next_bool(borrow self) {
         return ((borrow self).next() >> 63) == 1;
     }
 
     // True this often: `chance(0.25)` is true one time in four. Never for 0 and
     // below, always for 1 and above.
-    public bool chance(borrow self, copy float probability) {
+    public compile bool chance(borrow self, copy float probability) {
         return (borrow self).next_float() < probability;
     }
 
@@ -204,7 +204,7 @@ extend Random {
     }
 
     // Random bytes into every place of `bytes`.
-    public void fill(borrow self, borrow uint8[] bytes) {
+    public compile void fill(borrow self, borrow uint8[] bytes) {
         int count = (ref bytes).len();
         mut int at = 0;
         while at < count {
@@ -224,7 +224,7 @@ extend Random {
     // change when another part draws more numbers. The new one goes on where this one
     // stands, and this one jumps ahead by 2 to the power of 128 steps, further than
     // any program draws. The same seed and the same splits give the same generators.
-    public Random split(borrow self) {
+    public compile Random split(borrow self) {
         Random other = Random { s0 = copy self.s0; s1 = copy self.s1; s2 = copy self.s2; s3 = copy self.s3; };
         (borrow self).jump();
         return other;

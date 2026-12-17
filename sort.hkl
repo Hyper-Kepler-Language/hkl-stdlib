@@ -34,7 +34,7 @@ public type Natural<T> {
 }
 
 extend<T: Ordered> Natural<T> {
-    public Natural<T> new() {
+    public compile Natural<T> new() {
         return Natural<T> {};
     }
 }
@@ -50,7 +50,7 @@ public type Descending<T> {
 }
 
 extend<T: Ordered> Descending<T> {
-    public Descending<T> new() {
+    public compile Descending<T> new() {
         return Descending<T> {};
     }
 }
@@ -408,7 +408,7 @@ public void select_nth<T: Ordered>(borrow T[] items, copy int n) {
 // ----- elements in order -----
 
 // Whether every element is in its place in the order `order` describes.
-public bool is_sorted_with<T, O: Order<T>>(ref T[] items, ref O order) {
+public compile bool is_sorted_with<T, O: Order<T>>(ref T[] items, ref O order) {
     for (int i in 1..(ref items).len()) {
         if (ref order).less(ref items[i], ref items[i - 1]) {
             return false;
@@ -417,14 +417,14 @@ public bool is_sorted_with<T, O: Order<T>>(ref T[] items, ref O order) {
     return true;
 }
 
-public bool is_sorted<T: Ordered>(ref T[] items) {
+public compile bool is_sorted<T: Ordered>(ref T[] items) {
     Natural<T> order = new Natural<T>();
     return is_sorted_with(ref items, ref order);
 }
 
 // The first place in sorted `items` whose element does not belong before `value`:
 // where `value` would go, before any equal ones.
-public int lower_bound_with<T, O: Order<T>>(ref T[] items, ref T value, ref O order) {
+public compile int lower_bound_with<T, O: Order<T>>(ref T[] items, ref T value, ref O order) {
     mut int low = 0;
     mut int high = (ref items).len();
     while low < high {
@@ -438,14 +438,14 @@ public int lower_bound_with<T, O: Order<T>>(ref T[] items, ref T value, ref O or
     return low;
 }
 
-public int lower_bound<T: Ordered>(ref T[] items, ref T value) {
+public compile int lower_bound<T: Ordered>(ref T[] items, ref T value) {
     Natural<T> order = new Natural<T>();
     return lower_bound_with(ref items, ref value, ref order);
 }
 
 // The first place in sorted `items` whose element belongs after `value`: where
 // `value` would go, after any equal ones.
-public int upper_bound_with<T, O: Order<T>>(ref T[] items, ref T value, ref O order) {
+public compile int upper_bound_with<T, O: Order<T>>(ref T[] items, ref T value, ref O order) {
     mut int low = 0;
     mut int high = (ref items).len();
     while low < high {
@@ -459,13 +459,13 @@ public int upper_bound_with<T, O: Order<T>>(ref T[] items, ref T value, ref O or
     return low;
 }
 
-public int upper_bound<T: Ordered>(ref T[] items, ref T value) {
+public compile int upper_bound<T: Ordered>(ref T[] items, ref T value) {
     Natural<T> order = new Natural<T>();
     return upper_bound_with(ref items, ref value, ref order);
 }
 
 // A place in sorted `items` that holds an element equal to `value`, or `none`.
-public int? binary_search_with<T, O: Order<T>>(ref T[] items, ref T value, ref O order) {
+public compile int? binary_search_with<T, O: Order<T>>(ref T[] items, ref T value, ref O order) {
     int at = lower_bound_with(ref items, ref value, ref order);
     if at < (ref items).len() && !(ref order).less(ref value, ref items[at]) {
         return at;
@@ -473,7 +473,7 @@ public int? binary_search_with<T, O: Order<T>>(ref T[] items, ref T value, ref O
     return none;
 }
 
-public int? binary_search<T: Ordered>(ref T[] items, ref T value) {
+public compile int? binary_search<T: Ordered>(ref T[] items, ref T value) {
     Natural<T> order = new Natural<T>();
     return binary_search_with(ref items, ref value, ref order);
 }

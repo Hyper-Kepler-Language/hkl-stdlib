@@ -338,28 +338,28 @@ public const float euler = 2.71828182845904523536;
 // ----- every number -----
 
 // The smaller of two values. Works for everything that has an order.
-public T min<T: Ordered>(copy T first, copy T second) {
+public compile T min<T: Ordered>(copy T first, copy T second) {
     return if second < first { second; } else { first; };
 }
 
 // The larger of two values.
-public T max<T: Ordered>(copy T first, copy T second) {
+public compile T max<T: Ordered>(copy T first, copy T second) {
     return if first < second { second; } else { first; };
 }
 
 // `value`, kept between `low` and `high`.
-public T clamp<T: Ordered>(copy T value, copy T low, copy T high) {
+public compile T clamp<T: Ordered>(copy T value, copy T low, copy T high) {
     return max(min(copy value, copy high), copy low);
 }
 
 // The value without its sign. The smallest whole number of a type has no such value
 // and stops the program, as `-value` does.
-public T abs<T: Signed>(copy T value) {
+public compile T abs<T: Signed>(copy T value) {
     return if value < T::zero() { -value; } else { value; };
 }
 
 // -1, 0 or 1: whether the value is below, at or above zero.
-public T sign<T: Signed>(copy T value) {
+public compile T sign<T: Signed>(copy T value) {
     T zero = T::zero();
     if value < zero {
         return -T::one();
@@ -372,7 +372,7 @@ public T sign<T: Signed>(copy T value) {
 
 // `base` multiplied by itself `exponent` times; 1 for an exponent of 0. The exponent
 // is a whole number that is not negative.
-public T pow_whole<T: Number>(copy T base, copy int exponent) {
+public compile T pow_whole<T: Number>(copy T base, copy int exponent) {
     if exponent < 0 {
         panic("pow_whole: the exponent is negative");
     }
@@ -395,7 +395,7 @@ public T pow_whole<T: Number>(copy T base, copy int exponent) {
 
 // The largest whole number that divides both; `gcd(0, 0)` is 0. The result is not
 // negative.
-public int gcd(copy int first, copy int second) {
+public compile int gcd(copy int first, copy int second) {
     mut int a = abs(copy first);
     mut int b = abs(copy second);
     while b != 0 {
@@ -407,7 +407,7 @@ public int gcd(copy int first, copy int second) {
 }
 
 // The smallest whole number above zero that both divide; 0 if one of them is 0.
-public int lcm(copy int first, copy int second) {
+public compile int lcm(copy int first, copy int second) {
     if first == 0 || second == 0 {
         return 0;
     }
@@ -416,7 +416,7 @@ public int lcm(copy int first, copy int second) {
 
 // What is left of `value` divided by `divisor`, counted so that it is never negative:
 // `modulo(-1, 5)` is 4, where `-1 % 5` is -1. `divisor` is above zero.
-public int modulo(copy int value, copy int divisor) {
+public compile int modulo(copy int value, copy int divisor) {
     int rest = value % divisor;
     return if rest < 0 { rest + divisor; } else { rest; };
 }
@@ -435,7 +435,7 @@ public int modulo(copy int value, copy int divisor) {
 // and the same for `sub` and `mul`.
 
 // `first + second`, or `none` if that does not fit the type.
-public T? checked_add<T: Whole>(copy T first, copy T second) {
+public compile T? checked_add<T: Whole>(copy T first, copy T second) {
     T result = wrapping_add(copy first, copy second);
     if T::has_sign() {
         // Adding something that is not negative never gives less, and the other way round.
@@ -449,7 +449,7 @@ public T? checked_add<T: Whole>(copy T first, copy T second) {
 }
 
 // `first - second`, or `none` if that does not fit the type.
-public T? checked_sub<T: Whole>(copy T first, copy T second) {
+public compile T? checked_sub<T: Whole>(copy T first, copy T second) {
     T result = wrapping_sub(copy first, copy second);
     if T::has_sign() {
         if (second >= T::zero() && result > first) || (second < T::zero() && result < first) {
@@ -462,7 +462,7 @@ public T? checked_sub<T: Whole>(copy T first, copy T second) {
 }
 
 // `first * second`, or `none` if that does not fit the type.
-public T? checked_mul<T: Whole>(copy T first, copy T second) {
+public compile T? checked_mul<T: Whole>(copy T first, copy T second) {
     if first == T::zero() || second == T::zero() {
         return T::zero();
     }
@@ -482,7 +482,7 @@ public T? checked_mul<T: Whole>(copy T first, copy T second) {
 }
 
 // `first + second`, or the largest or smallest value of the type if that does not fit.
-public T saturating_add<T: Whole>(copy T first, copy T second) {
+public compile T saturating_add<T: Whole>(copy T first, copy T second) {
     return switch by checked_add(copy first, copy second) {
         some result => result,
         none => if second < T::zero() { T::smallest(); } else { T::largest(); },
@@ -490,7 +490,7 @@ public T saturating_add<T: Whole>(copy T first, copy T second) {
 }
 
 // `first - second`, or the largest or smallest value of the type if that does not fit.
-public T saturating_sub<T: Whole>(copy T first, copy T second) {
+public compile T saturating_sub<T: Whole>(copy T first, copy T second) {
     return switch by checked_sub(copy first, copy second) {
         some result => result,
         none => if second > T::zero() { T::smallest(); } else { T::largest(); },
@@ -498,7 +498,7 @@ public T saturating_sub<T: Whole>(copy T first, copy T second) {
 }
 
 // `first * second`, or the largest or smallest value of the type if that does not fit.
-public T saturating_mul<T: Whole>(copy T first, copy T second) {
+public compile T saturating_mul<T: Whole>(copy T first, copy T second) {
     return switch by checked_mul(copy first, copy second) {
         some result => result,
         none => if (first < T::zero()) != (second < T::zero()) { T::smallest(); } else { T::largest(); },
@@ -602,33 +602,33 @@ public T atan2<T: Real>(copy T up, copy T along) {
 }
 
 // An angle in degrees as radians, and the other way round.
-public T to_radians<T: Real>(copy T degrees) {
+public compile T to_radians<T: Real>(copy T degrees) {
     return degrees * T::from_float(pi / 180.0);
 }
 
-public T to_degrees<T: Real>(copy T radians) {
+public compile T to_degrees<T: Real>(copy T radians) {
     return radians * T::from_float(180.0 / pi);
 }
 
 // The value that lies the part `t` of the way from `from` to `to`: `from` for 0, `to`
 // for 1, halfway for 0.5. `t` may lie outside 0 to 1.
-public T lerp<T: Real>(copy T from, copy T to, copy T t) {
+public compile T lerp<T: Real>(copy T from, copy T to, copy T t) {
     return from + (to - from) * t;
 }
 
 // 0 below `low`, 1 above `high`, and a smooth way up in between, flat at both ends.
-public T smoothstep<T: Real>(copy T low, copy T high, copy T value) {
+public compile T smoothstep<T: Real>(copy T low, copy T high, copy T value) {
     T t = clamp((value - low) / (high - low), T::zero(), T::one());
     return t * t * (T::from_float(3.0) - T::from_float(2.0) * t);
 }
 
 // Whether the value is no number at all, the result of `0.0 / 0.0` for example.
-public bool is_nan<T: Real>(copy T value) {
+public compile bool is_nan<T: Real>(copy T value) {
     return value != value;
 }
 
 // Whether the value is a number that is not infinite.
-public bool is_finite<T: Real>(copy T value) {
+public compile bool is_finite<T: Real>(copy T value) {
     T rest = value - value;
     return rest == rest;
 }

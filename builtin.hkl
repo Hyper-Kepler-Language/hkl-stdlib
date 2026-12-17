@@ -283,11 +283,11 @@ public enum Error {
 
 extend str {
     // The number of bytes.
-    public int len(ref self) {
+    public compile int len(ref self) {
         return str_length(ref self);
     }
 
-    public bool is_empty(ref self) {
+    public compile bool is_empty(ref self) {
         return (ref self).len() == 0;
     }
 
@@ -305,7 +305,7 @@ extend str {
 
 extend<T> T? {
     // Whether there is a value.
-    public bool is_some(ref self) {
+    public compile bool is_some(ref self) {
         return switch by self {
             some value => true,
             none => false,
@@ -313,12 +313,12 @@ extend<T> T? {
     }
 
     // Whether there is none.
-    public bool is_none(ref self) {
+    public compile bool is_none(ref self) {
         return !(ref self).is_some();
     }
 
     // The value, or `fallback` if there is none: `find(ref names, "ann").or(-1)`.
-    public T or(move self, move T fallback) {
+    public compile T or(move self, move T fallback) {
         switch by move self {
             some value => { return value; }
             none => {}
@@ -329,7 +329,7 @@ extend<T> T? {
 
 extend<T, E> T!E {
     // Whether it went well: there is a value and no error.
-    public bool is_ok(ref self) {
+    public compile bool is_ok(ref self) {
         return switch by self {
             ok value => true,
             error why => false,
@@ -337,13 +337,13 @@ extend<T, E> T!E {
     }
 
     // Whether there is an error.
-    public bool is_error(ref self) {
+    public compile bool is_error(ref self) {
         return !(ref self).is_ok();
     }
 
     // The value, or `fallback` if there is an error, which is dropped:
     // `parse(ref text).or(0)`.
-    public T or(move self, move T fallback) {
+    public compile T or(move self, move T fallback) {
         switch by move self {
             ok value => { return value; }
             error why => {}
@@ -352,7 +352,7 @@ extend<T, E> T!E {
     }
 
     // The value as a `T?`: `none` if there is an error, which is dropped.
-    public T? ok(move self) {
+    public compile T? ok(move self) {
         switch by move self {
             ok value => { return value; }
             error why => {}
@@ -361,7 +361,7 @@ extend<T, E> T!E {
     }
 
     // The error as an `E?`: `none` if it went well; the value is dropped.
-    public E? error(move self) {
+    public compile E? error(move self) {
         switch by move self {
             ok value => {}
             error why => { return why; }
@@ -786,15 +786,15 @@ public T replace<T>(borrow T place, move T value) {
 // Arithmetic that wraps around instead of stopping the program when the result does
 // not fit: what is left are the low bits of the result. Hashing wants that. `T` is
 // any whole-number type. The compiler writes these functions itself.
-public T wrapping_add<T>(copy T first, copy T second) {
+public compile T wrapping_add<T>(copy T first, copy T second) {
     return first;
 }
 
-public T wrapping_sub<T>(copy T first, copy T second) {
+public compile T wrapping_sub<T>(copy T first, copy T second) {
     return first;
 }
 
-public T wrapping_mul<T>(copy T first, copy T second) {
+public compile T wrapping_mul<T>(copy T first, copy T second) {
     return first;
 }
 
