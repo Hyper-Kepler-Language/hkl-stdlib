@@ -14,8 +14,10 @@
 // annotation: `m.values` has the values the use gives its parameters, a field each.
 // Everything else is read only. What `annotate` asks for (`after`, `before`, `skip`,
 // `on_entry`, `on_exit`, `wrap`, `add_declaration`, `add_method`, `hide`) is done
-// once every `annotate` has run, and the program is checked as if it were written
-// that way; `error` and `warning` are said at the place or the use.
+// before the next `annotate` runs, which sees the program as it is then: of several
+// annotations on one place, the nearest to the declaration comes first. Once all have
+// run, the program is checked as if it were written that way; `error` and `warning`
+// are said at the place or the use.
 //
 // These functions work only while the compiler runs `annotate`: called while the
 // program runs, or for the value of a constant, they stop it.
