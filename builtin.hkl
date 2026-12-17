@@ -1365,7 +1365,13 @@ private ptr<str> hkl_arg_list() {
 // code page of the system. They are split as the C library of Windows splits them for
 // `main`, and `hkl_arg_count` is set to how many there are.
 private ptr<str> hkl_windows_args() {
-    ptr<uint16> line = unsafe { win_command_line(); };
+    // Asked only under `on_windows()`, which the compiler decides for the target: so a
+    // program for another system does not name the function of Windows even when it
+    // is built without optimizing (`--debug`), and links there.
+    mut ptr<uint16> line = null<uint16>;
+    if on_windows() {
+        line = unsafe { win_command_line(); };
+    }
     mut int length = 0;
     while unsafe { line[length] != 0; } {
         length += 1;
