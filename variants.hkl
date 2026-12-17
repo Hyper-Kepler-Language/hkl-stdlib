@@ -1,0 +1,47 @@
+// `std::variants`: the variants of an enum as values, all of them or the one with a name.
+//
+//   enum Level { Low, High }
+//   extend Level with Variants auto;
+//
+//   for (Level level in ref Level::variants()) { ... }     // Low, High
+//   Level? found = Level::variant_named("High");           // Level::High
+//   str name = (ref Level::High).variant_name();           // "High"
+//
+// `auto` writes it for an enum whose variants carry nothing: what a variant that
+// carries something would hold is not known, so such an enum is refused where the
+// `extend` is.
+
+import std::list;
+
+public interface Variants {
+    // A value of every variant, in the order they are declared.
+    List<Self> variants();
+
+    // The variant with this name, as it is declared, or `none` if there is none.
+    Self? variant_named(ref str name);
+
+    // The name of the variant this is. Empty for a number that is none of the
+    // variants, which an enum with numbers may hold when its value comes from C.
+    str variant_name(ref self);
+
+    auto List<Self> variants() {
+        mut List<Self> all = new List<Self>();
+        for variant in type {
+            (borrow all).push(variant.value);
+        }
+        return all;
+    }
+
+    auto Self? variant_named(ref str name) {
+        for variant in type {
+            if variant.name == name {
+                return variant.value;
+            }
+        }
+        return none;
+    }
+
+    auto str variant_name(ref self) {
+        return variant_name;
+    }
+}
