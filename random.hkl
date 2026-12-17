@@ -13,10 +13,13 @@
 // sees a few of them can work out all that follow.
 
 private extern "C" {
-    // 32 bits from the system, on Windows. Gives 0 when it worked.
-    int32 system_bits(copy ptr<uint32> value) as "rand_s";
-    // Bytes from the system, everywhere else. Gives 0 when it worked.
-    int32 system_bytes(copy ptr<uint8> buffer, copy uint64 length) as "getentropy";
+    when windows {
+        // 32 bits from the system. Gives 0 when it worked.
+        int32 system_bits(copy ptr<uint32> value) as "rand_s";
+    } else {
+        // Bytes from the system. Gives 0 when it worked.
+        int32 system_bytes(copy ptr<uint8> buffer, copy uint64 length) as "getentropy";
+    }
     float c_log(copy float value) as "log";
     float c_sqrt(copy float value) as "sqrt";
 }
@@ -45,7 +48,11 @@ private uint64 turned(copy uint64 x, copy uint64 places) {
 // 64 bits from the system: different every time, and not to be guessed.
 // `Error::Unsupported` if the system gives none.
 public uint64! system_seed() {
-    if on_windows() {
+    return seed_of_system();
+}
+
+when windows {
+    private uint64! seed_of_system() {
         mut uint32 low = 0;
         mut uint32 high = 0;
         bool failed = unsafe { system_bits((borrow low) as ptr<uint32>) != 0 || system_bits((borrow high) as ptr<uint32>) != 0; };
@@ -54,12 +61,15 @@ public uint64! system_seed() {
         }
         return ((high as uint64) << 32) | (low as uint64);
     }
-    mut uint64 seed = 0;
-    bool failed = unsafe { system_bytes(((borrow seed) as ptr<uint64>) as ptr<uint8>, 8) != 0; };
-    if failed {
-        return Error::Unsupported;
+} else {
+    private uint64! seed_of_system() {
+        mut uint64 seed = 0;
+        bool failed = unsafe { system_bytes(((borrow seed) as ptr<uint64>) as ptr<uint8>, 8) != 0; };
+        if failed {
+            return Error::Unsupported;
+        }
+        return seed;
     }
-    return seed;
 }
 
 // A generator of random numbers: xoshiro256** 1.0 by David Blackman and Sebastiano
