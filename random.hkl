@@ -259,7 +259,7 @@ extend Random {
 
 // One of the elements, each as likely as the others. Stops the program if there are
 // none.
-public ref T pick<T>(borrow Random random, ref T[] items) {
+public compile ref T pick<T>(borrow Random random, ref T[] items) {
     if (ref items).len() == 0 {
         panic("pick: there is nothing to choose from");
     }
@@ -269,22 +269,24 @@ public ref T pick<T>(borrow Random random, ref T[] items) {
 
 // Puts the elements in a random order, every order as likely as the others (the
 // shuffle of Fisher and Yates).
-public void shuffle<T>(borrow Random random, borrow T[] items) {
-    int count = (ref items).len();
-    if count < 2 {
-        return;
-    }
-    ptr<T> data = (ref items[0]) as ptr<T>;
-    mut int last = count - 1;
+public compile void shuffle<T>(borrow Random random, borrow T[] items) {
+    mut int last = (ref items).len() - 1;
     while last > 0 {
         int other = (borrow random).next_index(last + 1);
         if other != last {
-            unsafe {
-                T held = move data[other];
-                data[other] = move data[last];
-                data[last] = move held;
-            }
+            exchange(borrow items, copy other, copy last);
         }
         last -= 1;
+    }
+}
+
+// Puts the elements at two places, which are in the slice, in each other's place.
+private void exchange<T>(borrow T[] items, copy int first, copy int second) {
+    ptr<T> one = (ref items[first]) as ptr<T>;
+    ptr<T> other = (ref items[second]) as ptr<T>;
+    unsafe {
+        T held = move *one;
+        *one = move *other;
+        *other = move held;
     }
 }

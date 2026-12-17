@@ -257,7 +257,7 @@ extend<T> List<T> {
 
     // The elements one by one, for a chain of iterator steps. They stay in the list:
     // each is handed out as a `View`, and `copied` makes copies of them.
-    public SliceEach<T> each(ref self) {
+    public compile SliceEach<T> each(ref self) {
         return each((ref self).as_slice());
     }
 }
@@ -408,12 +408,12 @@ extend<T: Number> List<T> {
 extend<T: Ordered> List<T> {
     // Puts the elements in ascending order. Equal elements may change places; see
     // `stable_sort` and `std::sort` for the other ways.
-    public void sort(borrow self) {
+    public compile void sort(borrow self) {
         sort(borrow (borrow self).as_mut_slice());
     }
 
     // The same, keeping equal elements in the order they had.
-    public void stable_sort(borrow self) {
+    public compile void stable_sort(borrow self) {
         stable_sort(borrow (borrow self).as_mut_slice());
     }
 }
