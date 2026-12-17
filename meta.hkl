@@ -151,6 +151,8 @@ public type Meta<V> {
     public Function function;
     int target;
     int id;
+    // The names of the parameters the use writes a value for.
+    List<String> written_parameters;
 }
 
 private void outside() {
@@ -172,6 +174,18 @@ extend<V> Meta<V> {
 
     public compile bool is_function(ref self) {
         return self.target == 4;
+    }
+
+    // Whether the use writes a value for the parameter `name`, by its place or by its
+    // name: `@json(name = "")` writes `name`, `@json` takes its default. A name that is
+    // no parameter of the annotation is never written.
+    public compile bool written(ref self, ref str name) {
+        for (int i in 0..(ref self.written_parameters).len()) {
+            if (ref self.written_parameters[i]).equals(ref name) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // An error at the annotation: the program is not built.

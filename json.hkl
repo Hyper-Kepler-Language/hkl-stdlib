@@ -14,7 +14,8 @@
 // Writing:  `json_write(ref v, borrow out)` or `json_to_text(ref v)`, compact; a
 //           `JsonValue` can also stand in a `format "{v}"`.
 // Types:    a value of a type that implements `Json` is written with
-//           `json_encode(ref value)` and read with `json_decode::<T>(ref text)`;
+//           `json_encode(ref value)` and read with `json_decode(ref text)`, its `T`
+//           the type it is wanted as (`Config read = json_decode(ref text)?;`);
 //           `extend Type with Json auto;` writes it for a type of the program, with
 //           `@json` on its fields for other keys and fields left out (see below).
 
@@ -908,8 +909,8 @@ private void json_push_code(borrow String out, copy int code) {
 // How the fields of a type are written as the members of a JSON object, and read
 // back. Without it, a field is the member named as the field.
 //
-// - `name`, on a field: the key of its member instead of the field's name. An empty
-//   text (as when it is not given) is the field's name.
+// - `name`, on a field: the key of its member instead of the field's name. Without it
+//   the key is the field's name; an empty `name` written out is an error.
 // - `skip`, on a field: the field is not written, and not read: `from_json` leaves it
 //   zero, and `read_json` leaves it as it is.
 // - `ignore_unknown_keys`, on a type: a key of none of its fields is passed over
@@ -922,10 +923,10 @@ public annotation json(str name = "", bool skip = false, bool ignore_unknown_key
                 (ref m).error(ref format "`{m.type.name}` is an enum, and `@json` is for the fields of a type: an enum implements `Json` by hand");
                 return;
             }
-            if (ref m.values.name).len() > 0 {
+            if (ref m).written("name") {
                 (ref m).error("`name` is for a field: the key of its member. A type has no key of its own");
             }
-            if m.values.skip {
+            if (ref m).written("skip") {
                 (ref m).error("`skip` is for a field: a type is left out where it is used, by `@json(skip = true)` on that field");
             }
             // Every field that is read and written must have a JSON form; a field with
@@ -935,22 +936,23 @@ public annotation json(str name = "", bool skip = false, bool ignore_unknown_key
                 if !(ref field).carries("json") {
                     str why = json_formless(ref field.type_name);
                     if (ref why).len() > 0 {
-                        (ref m).error(ref format "the field `{field.name}` is a `{field.type_name}`, and {why}: the fields of a type that implements `Json` through `auto` implement it too");
+                        (ref m).error(ref format "the field `{field.name}` is a `{field.type_name}`, and {why}: the fields of a type that implements `Json` through `auto` implement it too, unless they are skipped with `@json(skip = true)`");
                     }
                 }
             }
             return;
         }
-        if m.values.ignore_unknown_keys {
+        if (ref m).written("name") && (ref m.values.name).len() == 0 {
+            (ref m).error(ref format "an empty `name` is no key: leave `name` out, and the key of `{m.field.name}` is its own name");
+        }
+        if (ref m).written("ignore_unknown_keys") {
             (ref m).error("`ignore_unknown_keys` is for a type: the keys it passes over are those of none of its fields");
         }
+        // A skipped field is neither written nor read: what `auto` writes leaves it out,
+        // so it may be of any type.
         str why = json_formless(ref m.field.type_name);
-        if (ref why).len() > 0 {
-            if m.values.skip {
-                (ref m).error(ref format "`{m.field.name}` is a `{m.field.type_name}`, and {why}: the fields of a type that implements `Json` through `auto` implement it too, also a skipped one, since what `auto` writes for it is checked though it does not run");
-            } else {
-                (ref m).error(ref format "`{m.field.name}` is a `{m.field.type_name}`, and {why}: the fields of a type that implements `Json` through `auto` implement it too");
-            }
+        if (ref why).len() > 0 && !m.values.skip {
+            (ref m).error(ref format "`{m.field.name}` is a `{m.field.type_name}`, and {why}: the fields of a type that implements `Json` through `auto` implement it too, unless they are skipped with `@json(skip = true)`");
         }
         if m.values.skip || (ref m.values.name).len() == 0 {
             return;
@@ -1064,12 +1066,15 @@ public interface Json {
 
     // Reads `value` into this value. For a type of fields, what is read are the fields
     // that are not skipped, and the others stay as they are; after an error, the
-    // fields before it have been read. A type that implements `Json` by hand writes
-    // it as `self = Type::from_json(ref value)?;`.
-    void!JsonReadError read_json(borrow self, ref JsonValue value);
+    // fields before it have been read. A type that implements `Json` by hand has it
+    // as it is here: the value it reads takes the place of this one.
+    void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        self = Self::from_json(ref value)?;
+        return;
+    }
 
-    // What `auto` writes uses only what std::json declares, so a file that
-    // implements `Json` this way needs no other import.
+    // What `auto` writes reaches what this file imports, so a file that implements
+    // `Json` this way needs no other import.
     auto JsonValue to_json(ref self) {
         mut JsonValue object = json_object();
         for field in self {
@@ -1252,10 +1257,6 @@ extend int8 with Json {
         int n = json_whole(ref value, -128, 127, "int8")?;
         return n as int8;
     }
-    void!JsonReadError read_json(borrow self, ref JsonValue value) {
-        self = int8::from_json(ref value)?;
-        return;
-    }
 }
 
 extend int16 with Json {
@@ -1263,10 +1264,6 @@ extend int16 with Json {
     int16!JsonReadError from_json(ref JsonValue value) {
         int n = json_whole(ref value, -32768, 32767, "int16")?;
         return n as int16;
-    }
-    void!JsonReadError read_json(borrow self, ref JsonValue value) {
-        self = int16::from_json(ref value)?;
-        return;
     }
 }
 
@@ -1276,20 +1273,12 @@ extend int32 with Json {
         int n = json_whole(ref value, -2147483648, 2147483647, "int32")?;
         return n as int32;
     }
-    void!JsonReadError read_json(borrow self, ref JsonValue value) {
-        self = int32::from_json(ref value)?;
-        return;
-    }
 }
 
 extend int with Json {
     JsonValue to_json(ref self) { return JsonValue::Int(copy self); }
     int!JsonReadError from_json(ref JsonValue value) {
         return json_whole(ref value, -9223372036854775808, 9223372036854775807, "int");
-    }
-    void!JsonReadError read_json(borrow self, ref JsonValue value) {
-        self = int::from_json(ref value)?;
-        return;
     }
 }
 
@@ -1299,10 +1288,6 @@ extend uint8 with Json {
         int n = json_whole(ref value, 0, 255, "uint8")?;
         return n as uint8;
     }
-    void!JsonReadError read_json(borrow self, ref JsonValue value) {
-        self = uint8::from_json(ref value)?;
-        return;
-    }
 }
 
 extend uint16 with Json {
@@ -1311,10 +1296,6 @@ extend uint16 with Json {
         int n = json_whole(ref value, 0, 65535, "uint16")?;
         return n as uint16;
     }
-    void!JsonReadError read_json(borrow self, ref JsonValue value) {
-        self = uint16::from_json(ref value)?;
-        return;
-    }
 }
 
 extend uint32 with Json {
@@ -1322,10 +1303,6 @@ extend uint32 with Json {
     uint32!JsonReadError from_json(ref JsonValue value) {
         int n = json_whole(ref value, 0, 4294967295, "uint32")?;
         return n as uint32;
-    }
-    void!JsonReadError read_json(borrow self, ref JsonValue value) {
-        self = uint32::from_json(ref value)?;
-        return;
     }
 }
 
@@ -1360,10 +1337,6 @@ extend uint64 with Json {
         }
         return json_expected("a whole number", ref value);
     }
-    void!JsonReadError read_json(borrow self, ref JsonValue value) {
-        self = uint64::from_json(ref value)?;
-        return;
-    }
 }
 
 // A number that is not finite is written as `null` (JSON has no other way), and is
@@ -1375,10 +1348,6 @@ extend float with Json {
             return json_expected("a number", ref value);
         }
         return json_float(ref value);
-    }
-    void!JsonReadError read_json(borrow self, ref JsonValue value) {
-        self = float::from_json(ref value)?;
-        return;
     }
 }
 
@@ -1394,10 +1363,6 @@ extend float32 with Json {
         }
         return x as float32;
     }
-    void!JsonReadError read_json(borrow self, ref JsonValue value) {
-        self = float32::from_json(ref value)?;
-        return;
-    }
 }
 
 extend bool with Json {
@@ -1408,10 +1373,6 @@ extend bool with Json {
             default => {}
         }
         return json_expected("a bool", ref value);
-    }
-    void!JsonReadError read_json(borrow self, ref JsonValue value) {
-        self = bool::from_json(ref value)?;
-        return;
     }
 }
 
@@ -1424,20 +1385,12 @@ extend String with Json {
         }
         return json_expected("a text", ref value);
     }
-    void!JsonReadError read_json(borrow self, ref JsonValue value) {
-        self = String::from_json(ref value)?;
-        return;
-    }
 }
 
 // Any JSON value, as it is: for a part whose shape is not fixed.
 extend JsonValue with Json {
     JsonValue to_json(ref self) { return deep self; }
     JsonValue!JsonReadError from_json(ref JsonValue value) { return deep value; }
-    void!JsonReadError read_json(borrow self, ref JsonValue value) {
-        self = deep value;
-        return;
-    }
 }
 
 // `none` is `null`.
@@ -1455,15 +1408,6 @@ extend<T: Json> T? with Json {
         }
         T inner = T::from_json(ref value)?;
         return move inner;
-    }
-    void!JsonReadError read_json(borrow self, ref JsonValue value) {
-        if json_is_null(ref value) {
-            self = none;
-            return;
-        }
-        T inner = T::from_json(ref value)?;
-        self = move inner;
-        return;
     }
 }
 
@@ -1488,10 +1432,6 @@ extend<T: Json> List<T> with Json {
             }
         }
         return result;
-    }
-    void!JsonReadError read_json(borrow self, ref JsonValue value) {
-        self = List<T>::from_json(ref value)?;
-        return;
     }
 }
 
@@ -1518,10 +1458,6 @@ extend<T: Json> Map<String, T> with Json {
         }
         return result;
     }
-    void!JsonReadError read_json(borrow self, ref JsonValue value) {
-        self = Map<String, T>::from_json(ref value)?;
-        return;
-    }
 }
 
 // A tuple is an array of its parts.
@@ -1534,10 +1470,6 @@ private void!JsonReadError json_tuple_length(ref JsonValue value, copy int lengt
         return new JsonReadError(new String(""), format "expected an array of {length} items, found one of {found}");
     }
     return;
-}
-
-private T!JsonReadError json_from<T: Json>(ref JsonValue value) {
-    return T::from_json(ref value);
 }
 
 private T!JsonReadError json_part<T: Json>(ref JsonValue value, copy int index) {
@@ -1558,10 +1490,6 @@ extend<A: Json, B: Json> (A, B) with Json {
         B b = json_part::<B>(ref value, 1)?;
         return (move a, move b);
     }
-    void!JsonReadError read_json(borrow self, ref JsonValue value) {
-        self = json_from::<(A, B)>(ref value)?;
-        return;
-    }
 }
 
 extend<A: Json, B: Json, C: Json> (A, B, C) with Json {
@@ -1574,9 +1502,5 @@ extend<A: Json, B: Json, C: Json> (A, B, C) with Json {
         B b = json_part::<B>(ref value, 1)?;
         C c = json_part::<C>(ref value, 2)?;
         return (move a, move b, move c);
-    }
-    void!JsonReadError read_json(borrow self, ref JsonValue value) {
-        self = json_from::<(A, B, C)>(ref value)?;
-        return;
     }
 }

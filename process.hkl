@@ -22,15 +22,15 @@ private extern "C" {
         // in the code page of the system, and not as UTF-8.
         int32 win_create_process(copy ptr<uint16> program, copy ptr<uint16> line, copy ptr<uint8> process_rights, copy ptr<uint8> thread_rights, copy int32 inherit, copy uint32 flags, copy ptr<uint16> environment, copy ptr<uint16> directory, copy ptr<uint8> start, copy ptr<uint8> made) as "CreateProcessW";
         int32 win_create_pipe(copy ptr<int> read_end, copy ptr<int> write_end, copy ptr<uint8> rights, copy uint32 size) as "CreatePipe";
-        int32 win_handle_information(copy int handle, copy uint32 mask, copy uint32 flags) as "SetHandleInformation";
-        int win_standard_handle(copy uint32 which) as "GetStdHandle";
-        int win_create_file(copy ptr<uint8> name, copy uint32 access, copy uint32 share, copy ptr<uint8> rights, copy uint32 creation, copy uint32 flags, copy int template) as "CreateFileA";
-        int32 win_read_file(copy int handle, copy ptr<uint8> into, copy uint32 count, copy ptr<uint32> got, copy ptr<uint8> overlapped) as "ReadFile";
-        int32 win_write_file(copy int handle, copy ptr<uint8> data, copy uint32 count, copy ptr<uint32> taken, copy ptr<uint8> overlapped) as "WriteFile";
-        int32 win_close(copy int handle) as "CloseHandle";
-        uint32 win_wait(copy int handle, copy uint32 milliseconds) as "WaitForSingleObject";
-        int32 win_exit_code(copy int handle, copy ptr<uint32> code) as "GetExitCodeProcess";
-        int32 win_terminate(copy int handle, copy uint32 code) as "TerminateProcess";
+        int32 win_handle_information(copy ptr<uint8> handle, copy uint32 mask, copy uint32 flags) as "SetHandleInformation";
+        ptr<uint8> win_standard_handle(copy uint32 which) as "GetStdHandle";
+        ptr<uint8> win_create_file(copy ptr<uint8> name, copy uint32 access, copy uint32 share, copy ptr<uint8> rights, copy uint32 creation, copy uint32 flags, copy ptr<uint8> template) as "CreateFileA";
+        int32 win_read_file(copy ptr<uint8> handle, copy ptr<uint8> into, copy uint32 count, copy ptr<uint32> got, copy ptr<uint8> overlapped) as "ReadFile";
+        int32 win_write_file(copy ptr<uint8> handle, copy ptr<uint8> data, copy uint32 count, copy ptr<uint32> taken, copy ptr<uint8> overlapped) as "WriteFile";
+        int32 win_close(copy ptr<uint8> handle) as "CloseHandle";
+        uint32 win_wait(copy ptr<uint8> handle, copy uint32 milliseconds) as "WaitForSingleObject";
+        int32 win_exit_code(copy ptr<uint8> handle, copy ptr<uint32> code) as "GetExitCodeProcess";
+        int32 win_terminate(copy ptr<uint8> handle, copy uint32 code) as "TerminateProcess";
         uint32 win_last_error() as "GetLastError";
         ptr<uint16> win_environment() as "GetEnvironmentStringsW";
         int32 win_free_environment(copy ptr<uint16> block) as "FreeEnvironmentStringsW";
@@ -444,7 +444,7 @@ when windows {
     private void close_end(copy int end) {
         if end != -1 {
             unsafe {
-                win_close(copy end);
+                win_close(end as ptr<uint8>);
             }
         }
     }
@@ -457,7 +457,7 @@ when windows {
             if piece > 1048576 {
                 piece = 1048576;
             }
-            if unsafe { win_write_file(copy end, process_at(copy start, copy done), piece as uint32, (borrow taken) as ptr<uint32>, 0 as ptr<uint8>); } == 0 {
+            if unsafe { win_write_file(end as ptr<uint8>, process_at(copy start, copy done), piece as uint32, (borrow taken) as ptr<uint32>, 0 as ptr<uint8>); } == 0 {
                 return windows_error(unsafe { win_last_error(); } as int);
             }
             done += taken as int;
@@ -471,7 +471,7 @@ when windows {
         if piece > 1048576 {
             piece = 1048576;
         }
-        if unsafe { win_read_file(copy end, copy start, piece as uint32, (borrow got) as ptr<uint32>, 0 as ptr<uint8>); } == 0 {
+        if unsafe { win_read_file(end as ptr<uint8>, copy start, piece as uint32, (borrow got) as ptr<uint32>, 0 as ptr<uint8>); } == 0 {
             int code = unsafe { win_last_error(); } as int;
             // The other end is closed: that is the end, not a failure.
             if code == 109 {
@@ -484,17 +484,17 @@ when windows {
 
     private int! wait_for_end(copy int handle) {
         unsafe {
-            win_wait(copy handle, 4294967295);
+            win_wait(handle as ptr<uint8>, 4294967295);
         }
         mut uint32 code = 0;
-        if unsafe { win_exit_code(copy handle, (borrow code) as ptr<uint32>); } == 0 {
+        if unsafe { win_exit_code(handle as ptr<uint8>, (borrow code) as ptr<uint32>); } == 0 {
             return windows_error(unsafe { win_last_error(); } as int);
         }
         return code as int;
     }
 
     private void! end_by_force(copy int handle) {
-        if unsafe { win_terminate(copy handle, 1); } == 0 {
+        if unsafe { win_terminate(handle as ptr<uint8>, 1); } == 0 {
             return windows_error(unsafe { win_last_error(); } as int);
         }
         return;
@@ -502,7 +502,7 @@ when windows {
 
     private void let_go(copy int handle) {
         unsafe {
-            win_close(copy handle);
+            win_close(handle as ptr<uint8>);
         }
     }
 
@@ -630,11 +630,11 @@ when windows {
     // `standard` is the stream of this program, `reads` whether the program reads it.
     private Ends! ends_windows(copy Stream stream, copy ptr<uint8> rights, copy uint32 standard, copy bool reads) {
         if stream == Stream::Inherit {
-            return new Ends(unsafe { win_standard_handle(copy standard); }, -1, false);
+            return new Ends(unsafe { win_standard_handle(copy standard); } as int, -1, false);
         }
         if stream == Stream::Discard {
             // 3221225472: reading and writing. 3: others may do both too. 3: it is there.
-            int nowhere = unsafe { win_create_file(str_start("NUL"), 3221225472, 3, copy rights, 3, 0, 0); };
+            int nowhere = unsafe { win_create_file(str_start("NUL"), 3221225472, 3, copy rights, 3, 0, 0 as ptr<uint8>); } as int;
             if nowhere == -1 {
                 return windows_error(unsafe { win_last_error(); } as int);
             }
@@ -649,7 +649,7 @@ when windows {
         int mine = if reads { write_end; } else { read_end; };
         // The end this program keeps is not handed on to any program it starts.
         unsafe {
-            win_handle_information(copy mine, 1, 0);
+            win_handle_information(mine as ptr<uint8>, 1, 0);
         }
         return new Ends(copy theirs, copy mine, true);
     }

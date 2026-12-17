@@ -19,8 +19,8 @@ private extern "C" {
         int32 hkl_set_file_mode(copy int32 file, copy int32 translation) as "_setmode";
     }
     // Bytes from a file of the system; 0 is the input. Gives how many came, 0 at the
-    // end, less than 0 on failure.
-    int32 io_read(copy int32 file, copy ptr<uint8> into, copy uint64 count) as "read" windows "_read";
+    // end, less than 0 on failure: a `ssize_t` of C, and an `int` of C on Windows.
+    when windows { int32 } else { int } io_read(copy int32 file, copy ptr<uint8> into, copy uint64 count) as "read" windows "_read";
     ptr<uint8> io_alloc(copy uint64 size) as "malloc";
     ptr<uint8> io_copy(copy ptr<uint8> to, copy ptr<uint8> from, copy uint64 count) as "memcpy";
 }
@@ -174,7 +174,7 @@ private int input_fill() {
         }
         (ref input_buffer).set(buffer as int);
     }
-    int32 got = unsafe { io_read(0, copy buffer, piece_size as uint64); };
+    when windows { int32 } else { int } got = unsafe { io_read(0, copy buffer, piece_size as uint64); };
     int count = if got > 0 { got as int; } else { 0; };
     (ref input_start).set(0);
     (ref input_end).set(copy count);
