@@ -16,8 +16,9 @@
 // Types:    a value of a type that implements `Json` is written with
 //           `json_encode(ref value)` and read with `json_decode(ref text)`, its `T`
 //           the type it is wanted as (`Config read = json_decode(ref text)?;`);
-//           `extend Type with Json auto;` writes it for a type of the program, with
-//           `@json` on its fields for other keys and fields left out (see below).
+//           `extend Type with Json auto;` writes it for a type or an enum of the
+//           program, with `@json` on its fields and variants for other keys and fields
+//           left out (see below).
 
 import std::container;
 import std::list;
@@ -905,29 +906,44 @@ private void json_push_code(borrow String out, copy int code) {
 //
 //   Config config = json_decode(ref text)?;      // a `Config!JsonReadError`
 //   String written = json_encode(ref config);   // {"listen-port":8080,"hosts":[...]}
-
-// How the fields of a type are written as the members of a JSON object, and read
-// back. Without it, a field is the member named as the field.
 //
-// - `name`, on a field: the key of its member instead of the field's name. Without it
-//   the key is the field's name; an empty `name` written out is an error.
+//   enum Shape { @json(name = "dot") Point, float Circle, (float, float) Rect }
+//   extend Shape with Json auto;
+//
+//   // "dot"   {"Circle":2.5}   {"Rect":[1.0,2.0]}
+
+// How the fields of a type are written as the members of a JSON object, and the
+// variants of an enum as their names, and read back. Without it, a field is the member
+// named as the field, and a variant goes by its own name.
+//
+// - `name`, on a field: the key of its member instead of the field's name; on a
+//   variant: the name it is written with instead of its own. An empty `name` written
+//   out is an error.
 // - `skip`, on a field: the field is not written, and not read: `from_json` leaves it
 //   zero, and `read_json` leaves it as it is.
 // - `ignore_unknown_keys`, on a type: a key of none of its fields is passed over
 //   when the type is read. Without it, such a key is an error, so that a key written
 //   wrong is not lost without a word.
-public annotation json(str name = "", bool skip = false, bool ignore_unknown_keys = false) on type, field {
+public annotation json(str name = "", bool skip = false, bool ignore_unknown_keys = false) on type, field, variant {
     compile void annotate(ref Meta m) {
         if (ref m).is_type() {
-            if m.type.is_enum {
-                (ref m).error(ref format "`{m.type.name}` is an enum, and `@json` is for the fields of a type: an enum implements `Json` by hand");
-                return;
-            }
             if (ref m).written("name") {
-                (ref m).error("`name` is for a field: the key of its member. A type has no key of its own");
+                (ref m).error("`name` is for a field, the key of its member, or for a variant. A type has no key of its own");
             }
             if (ref m).written("skip") {
                 (ref m).error("`skip` is for a field: a type is left out where it is used, by `@json(skip = true)` on that field");
+            }
+            if m.type.is_enum && (ref m).written("ignore_unknown_keys") {
+                (ref m).error(ref format "`ignore_unknown_keys` is for a type with fields: the enum `{m.type.name}` is the name of a variant, or an object with that one key");
+            }
+            for (int i in 0..(ref m.type.variants).len()) {
+                ref Variant variant = ref m.type.variants[i];
+                if !(ref variant).carries("json") {
+                    String why = json_payload_formless(ref variant);
+                    if (ref why).len() > 0 {
+                        (ref m).error(ref why);
+                    }
+                }
             }
             // Every field that is read and written must have a JSON form; a field with
             // `@json` of its own says so for itself.
@@ -940,6 +956,10 @@ public annotation json(str name = "", bool skip = false, bool ignore_unknown_key
                     }
                 }
             }
+            return;
+        }
+        if (ref m).is_variant() {
+            json_check_variant(ref m);
             return;
         }
         if (ref m).written("name") && (ref m.values.name).len() == 0 {
@@ -958,12 +978,52 @@ public annotation json(str name = "", bool skip = false, bool ignore_unknown_key
             return;
         }
         // Two members of one object cannot have the same key.
+        String key = json_key_of(ref m.field.annotations, ref m.field.name);
         for (int i in 0..(ref m.type.fields).len()) {
             ref Field other = ref m.type.fields[i];
-            if other.name != m.field.name && !json_skipped(ref other) && json_key_of(ref other) == m.values.name {
+            if other.name != m.field.name && !json_skipped(ref other) && json_key_of(ref other.annotations, ref other.name) == key {
                 (ref m).error(ref format "the key `{m.values.name}` is also the key of the field `{other.name}`: two members of an object cannot have one key");
             }
         }
+    }
+
+    // What is checked of `@json` on a variant.
+    compile void json_check_variant(ref Meta m) {
+        if (ref m).written("name") && (ref m.values.name).len() == 0 {
+            (ref m).error(ref format "an empty `name` names nothing: leave `name` out, and `{m.variant.name}` is written with its own name");
+        }
+        if (ref m).written("skip") {
+            (ref m).error("`skip` is for a field: a value of an enum is written whatever variant it is");
+        }
+        if (ref m).written("ignore_unknown_keys") {
+            (ref m).error("`ignore_unknown_keys` is for a type: the keys it passes over are those of none of its fields");
+        }
+        String why = json_payload_formless(ref m.variant);
+        if (ref why).len() > 0 {
+            (ref m).error(ref why);
+        }
+        if (ref m.values.name).len() == 0 {
+            return;
+        }
+        // The name is all that says which variant a value is.
+        String key = json_key_of(ref m.variant.annotations, ref m.variant.name);
+        for (int i in 0..(ref m.type.variants).len()) {
+            ref Variant other = ref m.type.variants[i];
+            if other.name != m.variant.name && json_key_of(ref other.annotations, ref other.name) == key {
+                (ref m).error(ref format "`{m.values.name}` is also the name of the variant `{other.name}`: reading could not tell the two apart");
+            }
+        }
+    }
+
+    // Why what a variant carries cannot be written as JSON; empty if it may be.
+    compile String json_payload_formless(ref Variant variant) {
+        for (int i in 0..(ref variant.payload).len()) {
+            str why = json_formless(ref variant.payload[i]);
+            if (ref why).len() > 0 {
+                return format "the variant `{variant.name}` carries a `{variant.payload[i]}`, and {why}: what the variants of an enum carry that implements `Json` through `auto` implements it too";
+            }
+        }
+        return new String("");
     }
 
     // Why a field of this type cannot be written as JSON; empty if it may be.
@@ -1004,11 +1064,12 @@ public annotation json(str name = "", bool skip = false, bool ignore_unknown_key
         return false;
     }
 
-    // The key of a field: the `name` of its `@json`, or else its name. A `name` is
-    // written as in the program, in quotes, which are left out here.
-    compile String json_key_of(ref Field field) {
-        for (int i in 0..(ref field.annotations).len()) {
-            ref Annotation carried = ref field.annotations[i];
+    // The key of a field or a variant named `own` that carries `annotations`: the `name`
+    // of its `@json`, or else its own name. A `name` is written as in the program, in
+    // quotes, which are left out here; so two keys are the same if their texts are.
+    compile String json_key_of(ref List<Annotation> annotations, ref str own) {
+        for (int i in 0..(ref annotations).len()) {
+            ref Annotation carried = ref annotations[i];
             if carried.name == "json" {
                 for (int k in 0..(ref carried.parameters).len()) {
                     if carried.parameters[k] == "name" {
@@ -1021,7 +1082,7 @@ public annotation json(str name = "", bool skip = false, bool ignore_unknown_key
                 }
             }
         }
-        return new String(ref field.name);
+        return new String(ref own);
     }
 }
 
@@ -1056,7 +1117,14 @@ extend JsonReadError with Show {
 // or by the `name` of its `@json`. Reading it needs every key (a field that is a `T?`
 // may be missing: it is then `none`), and, unless the type says
 // `@json(ignore_unknown_keys = true)`, no other key. Every field that is not skipped
-// implements `Json`; an enum implements it by hand.
+// implements `Json`.
+//
+// For an enum, a variant that carries nothing is its name as a text, `"High"`, or the
+// `name` of its `@json`. One that carries a value is an object with that name as its
+// one key and the value, `{"Circle":2.5}`; one that carries several has an array of
+// them there, `{"Rect":[1.0,2.0]}`. Any other name is an error. A number that is none
+// of the variants, which an enum with numbers may hold when its value comes from C, has
+// no name: it is written as `null`, and is not read back.
 public interface Json {
     // The value as JSON.
     JsonValue to_json(ref self);
@@ -1076,68 +1144,119 @@ public interface Json {
     // What `auto` writes reaches what this file imports, so a file that implements
     // `Json` this way needs no other import.
     auto JsonValue to_json(ref self) {
-        mut JsonValue object = json_object();
-        for field in self {
-            if !(field has json && field.json.skip) {
-                mut str key = field.name;
-                if field has json && field.json.name != "" {
-                    key = field.json.name;
+        if type.is_enum {
+            mut str name = variant_name;
+            for variant in type {
+                if variant has json && variant.json.name != "" {
+                    if variant.name == variant_name {
+                        name = variant.json.name;
+                    }
                 }
-                json_set(borrow object, ref key, (ref field.value).to_json());
             }
+            mut List<JsonValue> carried = new List<JsonValue>();
+            for field in self {
+                (borrow carried).push((ref field.value).to_json());
+            }
+            return json_of_variant(ref name, move carried);
+        } else {
+            mut JsonValue object = json_object();
+            for field in self {
+                if !(field has json && field.json.skip) {
+                    mut str key = field.name;
+                    if field has json && field.json.name != "" {
+                        key = field.json.name;
+                    }
+                    json_set(borrow object, ref key, (ref field.value).to_json());
+                }
+            }
+            return object;
         }
-        return object;
     }
 
     auto Self!JsonReadError from_json(ref JsonValue value) {
-        mut Self result = new Self();
-        (borrow result).read_json(ref value)?;
-        return result;
+        if type.is_enum {
+            mut List<str> names = new List<str>();
+            mut bool carrying = false;
+            for variant in type {
+                if variant has json && variant.json.name != "" {
+                    (borrow names).push(variant.json.name);
+                } else {
+                    (borrow names).push(variant.name);
+                }
+                if variant.value_count > 0 {
+                    carrying = true;
+                }
+            }
+            int found = json_variant_at(ref value, ref names, copy carrying, type_name)?;
+            mut int at = 0;
+            for variant in type {
+                if at == found {
+                    if variant.value_count == 0 {
+                        json_variant_alone(ref value)?;
+                        return variant.value;
+                    } else {
+                        json_variant_carries(ref value, variant.value_count)?;
+                        return for part in variant { json_variant_part(ref value, part.index, variant.value_count)?; };
+                    }
+                }
+                at += 1;
+            }
+            return json_expected("a variant", ref value);
+        } else {
+            mut Self result = new Self();
+            (borrow result).read_json(ref value)?;
+            return result;
+        }
     }
 
     auto void!JsonReadError read_json(borrow self, ref JsonValue value) {
-        if !json_is_object(ref value) {
-            return json_expected("an object", ref value);
-        }
-        // How many members of the object are keys of fields.
-        mut int known = 0;
-        for field in self {
-            if !(field has json && field.json.skip) {
-                mut str key = field.name;
-                if field has json && field.json.name != "" {
-                    key = field.json.name;
-                }
-                if json_has(ref value, ref key) {
-                    known += 1;
-                }
-                json_read_member(borrow field.value, ref value, ref key)?;
+        if type.is_enum {
+            self = Self::from_json(ref value)?;
+            return;
+        } else {
+            if !json_is_object(ref value) {
+                return json_expected("an object", ref value);
             }
-        }
-        mut bool strict = true;
-        if type has json && type.json.ignore_unknown_keys {
-            strict = false;
-        }
-        if strict && known < json_len(ref value) {
-            for (int i in 0..json_len(ref value)) {
-                str member = json_key(ref value, copy i);
-                mut bool found = false;
-                for field in self {
-                    if !(field has json && field.json.skip) {
-                        mut str key = field.name;
-                        if field has json && field.json.name != "" {
-                            key = field.json.name;
-                        }
-                        if key == member {
-                            found = true;
+            // How many members of the object are keys of fields.
+            mut int known = 0;
+            for field in self {
+                if !(field has json && field.json.skip) {
+                    mut str key = field.name;
+                    if field has json && field.json.name != "" {
+                        key = field.json.name;
+                    }
+                    if json_has(ref value, ref key) {
+                        known += 1;
+                    }
+                    json_read_member(borrow field.value, ref value, ref key)?;
+                }
+            }
+            mut bool strict = true;
+            if type has json && type.json.ignore_unknown_keys {
+                strict = false;
+            }
+            if strict && known < json_len(ref value) {
+                for (int i in 0..json_len(ref value)) {
+                    str member = json_key(ref value, copy i);
+                    mut bool found = false;
+                    for field in self {
+                        if !(field has json && field.json.skip) {
+                            mut str key = field.name;
+                            if field has json && field.json.name != "" {
+                                key = field.json.name;
+                            }
+                            if key == member {
+                                found = true;
+                            }
                         }
                     }
-                }
-                if !found {
-                    return json_unknown_key(ref member, type_name);
+                    if !found {
+                        return json_unknown_key(ref member, type_name);
+                    }
                 }
             }
+            return;
         }
-        return;
     }
 }
 
@@ -1219,6 +1338,90 @@ private String json_found(ref JsonValue value) {
         JsonValue::Object => new String("an object"),
         default => json_to_text(ref value),
     };
+}
+
+// A variant by its name and what it carries: see `Json`.
+private JsonValue json_of_variant(ref str name, move List<JsonValue> carried) {
+    if (ref name).len() == 0 {
+        return JsonValue::Null;
+    }
+    mut List<JsonValue> values = move carried;
+    if (ref values).len() == 0 {
+        return json_of_str(ref name);
+    }
+    if (ref values).len() == 1 {
+        return json_put(json_object(), ref name, (borrow values).remove(0));
+    }
+    return json_put(json_object(), ref name, JsonValue::Array(move values));
+}
+
+// Which of the variants, called `names` in JSON, a value is: the one whose name is the
+// text, or the one key of the object if some of them are `carrying` something.
+private int!JsonReadError json_variant_at(ref JsonValue value, ref List<str> names, copy bool carrying, ref str type_name) {
+    bool is_object = carrying && json_is_object(ref value);
+    if !is_object && !json_is_text(ref value) {
+        if carrying {
+            return json_expected(ref format "a variant of `{type_name}`, a text or an object with one key", ref value);
+        }
+        return json_expected(ref format "a variant of `{type_name}`, a text", ref value);
+    }
+    int members = json_len(ref value);
+    if is_object && members != 1 {
+        return new JsonReadError(new String(""), format "expected a variant of `{type_name}`, a text or an object with one key, found an object with {members} keys");
+    }
+    str name = if is_object { json_key(ref value, 0); } else { json_text(ref value); };
+    for (int i in 0..(ref names).len()) {
+        if names[i] == name {
+            return i;
+        }
+    }
+    mut String message = new String("");
+    json_write_text(ref name, borrow message);
+    (borrow message).push_str(ref format " is no variant of `{type_name}`: it is ");
+    int count = (ref names).len();
+    for (int i in 0..count) {
+        if i > 0 {
+            (borrow message).push_str(if i == count - 1 { " or "; } else { ", "; });
+        }
+        (borrow message).push_str(ref format "`{names[i]}`");
+    }
+    return new JsonReadError(new String(""), move message);
+}
+
+// A variant that carries nothing is a text.
+private void!JsonReadError json_variant_alone(ref JsonValue value) {
+    if json_is_object(ref value) {
+        str name = json_key(ref value, 0);
+        return new JsonReadError(new String(""), format "`{name}` carries nothing: expected the text alone, found an object");
+    }
+    return;
+}
+
+// A variant that carries `count` values is an object, with an array of them if there
+// are several.
+private void!JsonReadError json_variant_carries(ref JsonValue value, copy int count) {
+    if !json_is_object(ref value) {
+        str name = json_text(ref value);
+        str what = if count == 1 { "a value"; } else { "values"; };
+        return new JsonReadError(new String(""), format "`{name}` carries {what}: expected an object with the key `{name}`, found the text alone");
+    }
+    if count > 1 {
+        switch by json_tuple_length(json_item(ref value, 0), copy count) {
+            ok => {}
+            error why => { return json_inside(json_key(ref value, 0), move why); }
+        }
+    }
+    return;
+}
+
+// The value at `index` of the `count` that a variant carries.
+private T!JsonReadError json_variant_part<T: Json>(ref JsonValue value, copy int index, copy int count) {
+    ref JsonValue carried = json_item(ref value, 0);
+    switch by if count == 1 { T::from_json(ref carried); } else { json_part::<T>(ref carried, copy index); } {
+        ok part => { return move part; }
+        error why => { return json_inside(json_key(ref value, 0), move why); }
+    }
+    return new JsonReadError(new String(""), new String(""));
 }
 
 private JsonReadError json_expected(ref str wanted, ref JsonValue found) {
