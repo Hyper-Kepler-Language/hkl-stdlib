@@ -1,0 +1,263 @@
+// `std::meta`: what the `annotate` function of an annotation sees of the place the
+// annotation is written on, and what it changes there.
+//
+//   public annotation watch on variable {
+//       compile void annotate(ref Meta m) {
+//           for (Use use in ref m.variable.changes) {
+//               (ref use).after(code { show(ref $(m.variable)); });
+//           }
+//       }
+//   }
+//
+// The compiler runs `annotate` once for every use of the annotation, with a `Meta`
+// of that place. Inside the body of an annotation, `Meta` is the `Meta` of that
+// annotation: `m.values` has the values the use gives its parameters, a field each.
+// Everything else is read only. What `annotate` asks for (`after`, `before`, `skip`,
+// `on_entry`, `on_exit`, `wrap`, `add_declaration`, `add_method`, `hide`) is done
+// once every `annotate` has run, and the program is checked as if it were written
+// that way; `error` and `warning` are said at the place or the use.
+//
+// These functions work only while the compiler runs `annotate`: called while the
+// program runs, or for the value of a constant, they stop it.
+
+import std::list;
+import std::string;
+
+// How a parameter of a function takes its value.
+public enum Passing {
+    Copy,
+    Deep,
+    Ref,
+    Borrow,
+    Move,
+}
+
+// What a use of a variable does with it, or that it is a `return`.
+public enum UseKind {
+    // The declaration gives the variable its value.
+    Set,
+    // `x = ...`, `x += ...`, also of a part of it: `x.count = 1`, `x[0] = 2`.
+    Assign,
+    // It is handed on to be changed: `borrow x`, `(borrow x).push(1)`.
+    Borrow,
+    // It is handed over: `move x`.
+    Move,
+    // Anything else: it is read.
+    Read,
+    // A `return` of a function.
+    Return,
+}
+
+// A piece of code that `code { ... }` makes. It is put into the program with
+// `after`, `before`, `on_entry`, `on_exit`, `wrap`, `add_declaration` and
+// `add_method`, and into another piece with `$(...)`.
+public type Code {
+    int id;
+}
+
+// A name to put into code with `$(...)`: `$(new Name(format "get_{field.name}"))`.
+public type Name {
+    public String text;
+}
+
+// One place where a variable is used, or one `return` of a function. `after`,
+// `before` and `skip` are about the statement that holds it.
+public type Use {
+    public UseKind kind;
+    public int line;
+    public int column;
+    int id;
+}
+
+// An annotation that a field or a type carries: its name, and the value of every
+// parameter, in the order the declaration has them, written as in a program:
+// `"port"`, `3`, `true`, `Case::Upper`.
+public type Annotation {
+    public String name;
+    public List<String> parameters;
+    public List<String> values;
+}
+
+// A variable: `$(m.variable)` puts its name into code.
+public type Variable {
+    public String name;
+    public String type_name;
+    public bool mutable;
+    // Where it gets a value or may be changed: its declaration with a value, `=` and
+    // `+=` on it or a part of it, `borrow` and `move` of it.
+    public List<Use> changes;
+    // Where it is only read.
+    public List<Use> reads;
+    int id;
+}
+
+// A field of a type: `$(field)` puts its name into code.
+public type Field {
+    public String name;
+    public String type_name;
+    public List<Annotation> annotations;
+    int id;
+}
+
+// A parameter of a function: `$(parameter)` puts its name into code.
+public type Parameter {
+    public String name;
+    public String type_name;
+    public Passing passing;
+}
+
+// A function or a method: `$(m.function)` puts its name into code, and
+// `$(m.function.body)` its body, in what `wrap` is given.
+public type Function {
+    public String name;
+    public List<Parameter> parameters;
+    // The type of the result, as written: "void" if there is none.
+    public String result;
+    public List<Use> returns;
+    public Code body;
+    int id;
+}
+
+// A `type` or an `enum`: `$(m.type)` puts its name into code.
+public type TypeDescription {
+    public String name;
+    public bool is_enum;
+    // The fields of a `type`, in their order; an enum has none.
+    public List<Field> fields;
+    // The methods of the `extend` blocks for it in the program.
+    public List<Function> methods;
+    public List<Annotation> annotations;
+    int id;
+}
+
+// The place an annotation is written on, for its `annotate`. `V` holds the values of
+// the annotation's parameters; inside the body of an annotation, `Meta` is written
+// without it.
+public type Meta<V> {
+    // The values that the use gives the parameters of the annotation, or their
+    // defaults: `m.values.name`.
+    public V values;
+    // The name of what the annotation is on.
+    public String name;
+    // The line the annotation is written on.
+    public int line;
+    // What the annotation is on: only the one that `is_variable`, `is_field`,
+    // `is_type` or `is_function` says has a name. On a field, `type` is the type it
+    // belongs to; on a method, `type` is the type it is a method of, if the program
+    // declares that type.
+    public Variable variable;
+    public Field field;
+    public TypeDescription type;
+    public Function function;
+    int target;
+    int id;
+}
+
+private void outside() {
+    panic("std::meta works only while the compiler runs the `annotate` of an annotation");
+}
+
+extend<V> Meta<V> {
+    public compile bool is_variable(ref self) {
+        return self.target == 1;
+    }
+
+    public compile bool is_field(ref self) {
+        return self.target == 2;
+    }
+
+    public compile bool is_type(ref self) {
+        return self.target == 3;
+    }
+
+    public compile bool is_function(ref self) {
+        return self.target == 4;
+    }
+
+    // An error at the annotation: the program is not built.
+    public compile void error(ref self, ref str message) {
+        outside();
+    }
+
+    // A warning at the annotation.
+    public compile void warning(ref self, ref str message) {
+        outside();
+    }
+
+    // Declarations after the one the annotation is on; for a variable in a function,
+    // after that function.
+    public compile void add_declaration(ref self, move Code code) {
+        outside();
+    }
+}
+
+extend Use {
+    // Statements after the statement that holds the use.
+    public compile void after(ref self, move Code code) {
+        outside();
+    }
+
+    // Statements before it.
+    public compile void before(ref self, move Code code) {
+        outside();
+    }
+
+    // Leaves out the statement that holds the use.
+    public compile void skip(ref self) {
+        outside();
+    }
+
+    // An error at the use: the program is not built.
+    public compile void error(ref self, ref str message) {
+        outside();
+    }
+
+    // A warning at the use.
+    public compile void warning(ref self, ref str message) {
+        outside();
+    }
+}
+
+extend Function {
+    // Statements that run when the function starts. What they declare is seen by
+    // what `on_exit` adds, not by the body.
+    public compile void on_entry(ref self, move Code code) {
+        outside();
+    }
+
+    // Statements that run whenever the function ends: at a `return`, at the end of
+    // its body and at a `?` that leaves it.
+    public compile void on_exit(ref self, move Code code) {
+        outside();
+    }
+
+    // The body becomes `code`, which has `$(m.function.body)` once where the body
+    // goes.
+    public compile void wrap(ref self, move Code code) {
+        outside();
+    }
+}
+
+extend TypeDescription {
+    // Methods for the type, in an `extend` block of their own.
+    public compile void add_method(ref self, move Code code) {
+        outside();
+    }
+
+    // Leaves the field out of the type.
+    public compile void hide(ref self, ref Field field) {
+        outside();
+    }
+}
+
+extend Field {
+    // Whether the field carries the annotation named `name`.
+    public compile bool carries(ref self, ref str name) {
+        for (int i in 0..(ref self.annotations).len()) {
+            if (ref self.annotations[i].name).equals(ref name) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

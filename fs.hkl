@@ -18,9 +18,12 @@ import std::container;
 import std::io;
 import std::list;
 import std::string;
+import std::text;
 
 private extern "C" {
-    ptr<uint8> fopen(copy ptr<uint8> name, copy ptr<uint8> how);
+    // A name of a file or a directory is given as `system_name` makes it: in UTF-16 on
+    // Windows, so the names there are those of the functions that take that.
+    ptr<uint8> fs_fopen(copy ptr<uint8> name, copy ptr<uint8> how) as "fopen" windows "_wfopen";
     int32 fclose(copy ptr<uint8> file);
     int32 fflush(copy ptr<uint8> file);
     // Where the next read or write happens, as a whole 64-bit number on every system.
@@ -30,13 +33,14 @@ private extern "C" {
     uint64 fwrite(copy ptr<uint8> data, copy uint64 size, copy uint64 count, copy ptr<uint8> file);
     int32 ferror(copy ptr<uint8> file);
     void clearerr(copy ptr<uint8> file);
-    int32 remove(copy ptr<uint8> name);
-    int32 fs_chdir(copy ptr<uint8> name) as "chdir" windows "_chdir";
-    ptr<uint8> fs_getcwd(copy ptr<uint8> buffer, copy uint64 size) as "getcwd" windows "_getcwd";
-    int32 fs_rmdir(copy ptr<uint8> name) as "rmdir" windows "_rmdir";
+    int32 fs_remove(copy ptr<uint8> name) as "remove" windows "_wremove";
+    int32 fs_chdir(copy ptr<uint8> name) as "chdir" windows "_wchdir";
+    ptr<uint8> fs_getcwd(copy ptr<uint8> buffer, copy uint64 size) as "getcwd" windows "_wgetcwd";
+    int32 fs_rmdir(copy ptr<uint8> name) as "rmdir" windows "_wrmdir";
     ptr<uint8> fs_getenv(copy ptr<uint8> name) as "getenv";
     ptr<uint8> fs_copy_bytes(copy ptr<uint8> to, copy ptr<uint8> from, copy uint64 count) as "memcpy";
     uint64 fs_text_length(copy ptr<uint8> text) as "strlen";
+    ptr<uint8> fs_malloc(copy uint64 size) as "malloc";
 
     // Where the C library keeps the number of the last error: one name per system.
     ptr<int32> fs_errno_windows() as "_errno";
@@ -45,16 +49,16 @@ private extern "C" {
 
     // Windows only.
     // What a path is, as bits; all bits set if there is nothing.
-    uint32 fs_attributes(copy ptr<uint8> name) as "GetFileAttributesA";
+    uint32 fs_attributes(copy ptr<uint8> name) as "GetFileAttributesW";
     // The same with size and times: 36 bytes, see `file_info_of`.
-    int32 fs_attributes_more(copy ptr<uint8> name, copy int32 level, copy ptr<uint8> out) as "GetFileAttributesExA";
+    int32 fs_attributes_more(copy ptr<uint8> name, copy int32 level, copy ptr<uint8> out) as "GetFileAttributesExW";
     uint32 fs_last_error() as "GetLastError";
-    int32 fs_move_windows(copy ptr<uint8> from, copy ptr<uint8> to, copy uint32 how) as "MoveFileExA";
-    uint32 fs_temp_windows(copy uint32 size, copy ptr<uint8> buffer) as "GetTempPathA";
-    int32 fs_mkdir_windows(copy ptr<uint8> name) as "_mkdir";
+    int32 fs_move_windows(copy ptr<uint8> from, copy ptr<uint8> to, copy uint32 how) as "MoveFileExW";
+    uint32 fs_temp_windows(copy uint32 size, copy ptr<uint8> buffer) as "GetTempPathW";
+    int32 fs_mkdir_windows(copy ptr<uint8> name) as "_wmkdir";
     // The entries of a directory that fit a pattern, one after the other.
-    int fs_find_first(copy ptr<uint8> pattern, copy ptr<uint8> entry) as "_findfirst64";
-    int32 fs_find_next(copy int search, copy ptr<uint8> entry) as "_findnext64";
+    int fs_find_first(copy ptr<uint8> pattern, copy ptr<uint8> entry) as "_wfindfirst64";
+    int32 fs_find_next(copy int search, copy ptr<uint8> entry) as "_wfindnext64";
     int32 fs_find_close(copy int search) as "_findclose";
 
     // The others.
@@ -157,6 +161,51 @@ private String text_at(copy ptr<uint8> start) {
     return new String(unsafe { str_from(copy start, copy length); });
 }
 
+// A name of a file, or another text, as the system takes it, with a zero at its end:
+// UTF-16 on Windows, where the functions that take bytes read them in the code page
+// of the system and not as UTF-8, and UTF-8 elsewhere. Given back with
+// `hkl_c_string_free`.
+private ptr<uint8> system_name(ref str text) {
+    if on_windows() {
+        List<uint16> units = to_utf16(ref text);
+        int count = (ref units).len();
+        ptr<uint8> out = unsafe { fs_malloc(((count + 1) * 2) as uint64); };
+        if (out as int) == 0 {
+            panic("out of memory");
+        }
+        if count > 0 {
+            ptr<uint8> from = ((ref units[0]) as ptr<uint16>) as ptr<uint8>;
+            unsafe {
+                fs_copy_bytes(copy out, copy from, (count * 2) as uint64);
+            }
+        }
+        unsafe {
+            out[count * 2] = 0;
+            out[count * 2 + 1] = 0;
+        }
+        return out;
+    }
+    return hkl_c_string(ref text);
+}
+
+// The text the system left at `start`, up to its zero: UTF-16 on Windows, where half
+// of a pair that stands alone becomes U+FFFD, and UTF-8 elsewhere.
+private String system_text(copy ptr<uint8> start) {
+    if on_windows() {
+        ptr<uint16> units = start as ptr<uint16>;
+        mut int count = 0;
+        while unsafe { units[count] != 0; } {
+            count += 1;
+        }
+        if count == 0 {
+            return new String("");
+        }
+        uint16[] all = unsafe { slice_of::<uint16>(copy units, copy count); };
+        return from_utf16_lossy(ref all);
+    }
+    return text_at(copy start);
+}
+
 // Where the bytes of a slice start. Only for a slice that is not empty.
 private ptr<uint8> bytes_start(ref uint8[] data) {
     return (ref data[0]) as ptr<uint8>;
@@ -165,9 +214,11 @@ private ptr<uint8> bytes_start(ref uint8[] data) {
 // Opens a file the way the C library does. `how` is a text written in the program,
 // like "rb". The result is a null pointer if the file cannot be opened.
 private ptr<uint8> open_stream(ref str path, ref str how) {
-    ptr<uint8> name = hkl_c_string(ref path);
-    ptr<uint8> file = unsafe { fopen(copy name, str_start(ref how)); };
+    ptr<uint8> name = system_name(ref path);
+    ptr<uint8> c_how = system_name(ref how);
+    ptr<uint8> file = unsafe { fs_fopen(copy name, copy c_how); };
     unsafe { hkl_c_string_free(copy name); }
+    unsafe { hkl_c_string_free(copy c_how); }
     return file;
 }
 
@@ -566,8 +617,8 @@ public void! append_file_bytes(ref str path, ref uint8[] content) {
 
 // Removes a file. False if that did not work.
 public bool remove_file(ref str path) {
-    ptr<uint8> name = hkl_c_string(ref path);
-    int32 result = unsafe { remove(copy name); };
+    ptr<uint8> name = system_name(ref path);
+    int32 result = unsafe { fs_remove(copy name); };
     unsafe { hkl_c_string_free(copy name); }
     return result == 0;
 }
@@ -608,8 +659,8 @@ public void! copy_file(ref str from, ref str to) {
 // Gives a file or a directory another name, or moves it to another directory of the
 // same disk. A file that has the new name already is replaced.
 public void! rename(ref str from, ref str to) {
-    ptr<uint8> old = hkl_c_string(ref from);
-    ptr<uint8> fresh = hkl_c_string(ref to);
+    ptr<uint8> old = system_name(ref from);
+    ptr<uint8> fresh = system_name(ref to);
     mut bool done = false;
     mut Error why = Error::Io;
     if on_windows() {
@@ -678,7 +729,7 @@ private type Looked {
 // Asks the system about a path. With `follow`, a link is followed to what it names.
 private Looked look(ref str path, copy bool follow) {
     mut Looked seen = new Looked(false, Error::NotFound, FileKind::Other, 0, 0);
-    ptr<uint8> name = hkl_c_string(ref path);
+    ptr<uint8> name = system_name(ref path);
     ptr<uint8> data = unsafe { hkl_mem_alloc(256); };
     if on_windows() {
         // 36 bytes: the bits of `fs_attributes`, three times of 8 bytes each (made,
@@ -789,7 +840,7 @@ public bool is_file(ref str path) {
 
 // Whether `path` is a directory.
 public bool is_dir(ref str path) {
-    ptr<uint8> name = hkl_c_string(ref path);
+    ptr<uint8> name = system_name(ref path);
     mut bool found = false;
     if on_windows() {
         uint32 bits = unsafe { fs_attributes(copy name); };
@@ -826,8 +877,8 @@ extend DirectoryEntry with Ordered {
 // Adds an entry the system gave, unless it is `.` or `..`. `hint` is what the system
 // says it is: 0 for "ask", else 1 a directory, 2 a file, 3 a link, 4 something else.
 private void push_entry(borrow List<DirectoryEntry> entries, ref str directory, copy ptr<uint8> start, copy int hint) {
-    int length = unsafe { fs_text_length(copy start) as int; };
-    str name = unsafe { str_from(copy start, copy length); };
+    String found = system_text(copy start);
+    str name = (ref found).as_str();
     if name == "." || name == ".." {
         return;
     }
@@ -857,9 +908,9 @@ public List<DirectoryEntry>! list_entries(ref str path) {
     mut List<DirectoryEntry> entries = new List<DirectoryEntry>();
     if on_windows() {
         // An entry as the C library of Windows fills it in: the bits of
-        // `fs_attributes` at byte 0, the name from byte 40 on.
-        ptr<uint8> entry = unsafe { hkl_mem_alloc(320); };
-        ptr<uint8> pattern = hkl_c_string(ref format "{path}/*");
+        // `fs_attributes` at byte 0, the name from byte 40 on: 260 numbers of 16 bits.
+        ptr<uint8> entry = unsafe { hkl_mem_alloc(600); };
+        ptr<uint8> pattern = system_name(ref format "{path}/*");
         int search = unsafe { fs_find_first(copy pattern, copy entry); };
         unsafe { hkl_c_string_free(copy pattern); }
         if search == -1 {
@@ -886,7 +937,7 @@ public List<DirectoryEntry>! list_entries(ref str path) {
         }
         unsafe { hkl_mem_free(copy entry); }
     } else {
-        ptr<uint8> name = hkl_c_string(ref path);
+        ptr<uint8> name = system_name(ref path);
         ptr<uint8> directory = unsafe { fs_opendir(copy name); };
         unsafe { hkl_c_string_free(copy name); }
         if (directory as int) == 0 {
@@ -963,7 +1014,7 @@ public List<DirectoryEntry>! walk_dir(ref str path) {
 // Makes a directory. The directory it is in must be there. Fails with
 // `Error::AlreadyExists` if something has the name already.
 public void! create_dir(ref str path) {
-    ptr<uint8> name = hkl_c_string(ref path);
+    ptr<uint8> name = system_name(ref path);
     mut int32 result = 0;
     if on_windows() {
         result = unsafe { fs_mkdir_windows(copy name); };
@@ -1010,7 +1061,7 @@ public void! create_dir_all(ref str path) {
 
 // Removes a directory that is empty.
 public void! remove_dir(ref str path) {
-    ptr<uint8> name = hkl_c_string(ref path);
+    ptr<uint8> name = system_name(ref path);
     int32 result = unsafe { fs_rmdir(copy name); };
     unsafe { hkl_c_string_free(copy name); }
     if result != 0 {
@@ -1041,7 +1092,7 @@ public void! remove_dir_all(ref str path) {
 // Makes `path` the directory that names without a directory are looked up in. Says
 // whether that worked.
 public bool set_current_dir(ref str path) {
-    ptr<uint8> name = hkl_c_string(ref path);
+    ptr<uint8> name = system_name(ref path);
     bool done = unsafe { fs_chdir(copy name) == 0; };
     unsafe { hkl_c_string_free(copy name); }
     return done;
@@ -1049,13 +1100,14 @@ public bool set_current_dir(ref str path) {
 
 // The directory that names without a directory are looked up in.
 public String! current_dir() {
-    ptr<uint8> buffer = unsafe { hkl_mem_alloc(4096); };
+    // Room for 4096 characters, which take two bytes each on Windows.
+    ptr<uint8> buffer = unsafe { hkl_mem_alloc(8192); };
     ptr<uint8> got = unsafe { fs_getcwd(copy buffer, 4096); };
     if (got as int) == 0 {
         unsafe { hkl_mem_free(copy buffer); }
         return failure();
     }
-    String path = text_at(copy buffer);
+    String path = system_text(copy buffer);
     unsafe { hkl_mem_free(copy buffer); }
     return path;
 }
@@ -1065,10 +1117,11 @@ public String! current_dir() {
 public String temp_dir() {
     mut String path = new String("/tmp");
     if on_windows() {
-        ptr<uint8> buffer = unsafe { hkl_mem_alloc(4096); };
+        // Room for 4096 numbers of 16 bits.
+        ptr<uint8> buffer = unsafe { hkl_mem_alloc(8192); };
         uint32 length = unsafe { fs_temp_windows(4096, copy buffer); };
         if length > 0 && length < 4096 {
-            path = text_at(copy buffer);
+            path = system_text(copy buffer);
         }
         unsafe { hkl_mem_free(copy buffer); }
     } else {

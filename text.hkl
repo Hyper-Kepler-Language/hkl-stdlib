@@ -592,6 +592,21 @@ public List<uint16> to_utf16(ref str text) {
 // The text that UTF-16 stands for. Fails with `Error::InvalidData` where half of a
 // pair stands alone.
 public String! from_utf16(ref uint16[] units) {
+    switch by utf16_text(ref units, false) {
+        some text => { return text; }
+        none => { return Error::InvalidData; }
+    }
+}
+
+// The text that UTF-16 stands for, with the character U+FFFD in the place of every
+// half of a pair that stands alone.
+public String from_utf16_lossy(ref uint16[] units) {
+    return utf16_text(ref units, true).or(new String(""));
+}
+
+// The text that UTF-16 stands for. Half of a pair that stands alone becomes U+FFFD
+// with `mend`, and gives `none` without.
+private String? utf16_text(ref uint16[] units, copy bool mend) {
     mut String out = new String("");
     int length = (ref units).len();
     mut int i = 0;
@@ -604,13 +619,19 @@ public String! from_utf16(ref uint16[] units) {
             continue;
         }
         // The first half of a pair, and the second right behind it.
-        if unit > 56319 || i >= length {
-            return Error::InvalidData;
+        mut bool paired = unit <= 56319 && i < length;
+        if paired {
+            uint32 next = units[i] as uint32;
+            paired = next >= 56320 && next <= 57343;
+        }
+        if !paired {
+            if !mend {
+                return none;
+            }
+            (borrow out).push_char('\u{FFFD}');
+            continue;
         }
         uint32 second = units[i] as uint32;
-        if second < 56320 || second > 57343 {
-            return Error::InvalidData;
-        }
         i += 1;
         // From 0x10000 to 0x10FFFF: a character.
         (borrow out).push_char(((65536 + (unit - 55296) * 1024 + (second - 56320)) as char?).or('\u{FFFD}'));
