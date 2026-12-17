@@ -13,9 +13,15 @@
 //           chain: `json_put(json_put(json_object(), "line", ...), "character", ...)`.
 // Writing:  `json_write(ref v, borrow out)` or `json_to_text(ref v)`, compact; a
 //           `JsonValue` can also stand in a `format "{v}"`.
+// Types:    a value of a type that implements `Json` is written with
+//           `json_encode(ref value)` and read with `json_decode::<T>(ref text)`;
+//           `extend Type with Json auto;` writes it for a type of the program, with
+//           `@json` on its fields for other keys and fields left out (see below).
 
 import std::container;
 import std::list;
+import std::map;
+import std::meta;
 import std::string;
 import std::text;
 
@@ -883,5 +889,694 @@ private void json_push_code(borrow String out, copy int code) {
         (borrow out).push_byte((128 + code / 4096 % 64) as uint8);
         (borrow out).push_byte((128 + code / 64 % 64) as uint8);
         (borrow out).push_byte((128 + code % 64) as uint8);
+    }
+}
+
+// ----- values of a program's own types -----
+//
+//   @json(ignore_unknown_keys = true)
+//   type Config {
+//       @json(name = "listen-port") int port;
+//       @json(skip = true) String cache;
+//       List<String> hosts;
+//   }
+//   extend Config with Json auto;
+//
+//   Config config = json_decode(ref text)?;      // a `Config!JsonReadError`
+//   String written = json_encode(ref config);   // {"listen-port":8080,"hosts":[...]}
+
+// How the fields of a type are written as the members of a JSON object, and read
+// back. Without it, a field is the member named as the field.
+//
+// - `name`, on a field: the key of its member instead of the field's name. An empty
+//   text (as when it is not given) is the field's name.
+// - `skip`, on a field: the field is not written, and not read: `from_json` leaves it
+//   zero, and `read_json` leaves it as it is.
+// - `ignore_unknown_keys`, on a type: a key of none of its fields is passed over
+//   when the type is read. Without it, such a key is an error, so that a key written
+//   wrong is not lost without a word.
+public annotation json(str name = "", bool skip = false, bool ignore_unknown_keys = false) on type, field {
+    compile void annotate(ref Meta m) {
+        if (ref m).is_type() {
+            if m.type.is_enum {
+                (ref m).error(ref format "`{m.type.name}` is an enum, and `@json` is for the fields of a type: an enum implements `Json` by hand");
+                return;
+            }
+            if (ref m.values.name).len() > 0 {
+                (ref m).error("`name` is for a field: the key of its member. A type has no key of its own");
+            }
+            if m.values.skip {
+                (ref m).error("`skip` is for a field: a type is left out where it is used, by `@json(skip = true)` on that field");
+            }
+            // Every field that is read and written must have a JSON form; a field with
+            // `@json` of its own says so for itself.
+            for (int i in 0..(ref m.type.fields).len()) {
+                ref Field field = ref m.type.fields[i];
+                if !(ref field).carries("json") {
+                    str why = json_formless(ref field.type_name);
+                    if (ref why).len() > 0 {
+                        (ref m).error(ref format "the field `{field.name}` is a `{field.type_name}`, and {why}: the fields of a type that implements `Json` through `auto` implement it too");
+                    }
+                }
+            }
+            return;
+        }
+        if m.values.ignore_unknown_keys {
+            (ref m).error("`ignore_unknown_keys` is for a type: the keys it passes over are those of none of its fields");
+        }
+        str why = json_formless(ref m.field.type_name);
+        if (ref why).len() > 0 {
+            if m.values.skip {
+                (ref m).error(ref format "`{m.field.name}` is a `{m.field.type_name}`, and {why}: the fields of a type that implements `Json` through `auto` implement it too, also a skipped one, since what `auto` writes for it is checked though it does not run");
+            } else {
+                (ref m).error(ref format "`{m.field.name}` is a `{m.field.type_name}`, and {why}: the fields of a type that implements `Json` through `auto` implement it too");
+            }
+        }
+        if m.values.skip || (ref m.values.name).len() == 0 {
+            return;
+        }
+        // Two members of one object cannot have the same key.
+        for (int i in 0..(ref m.type.fields).len()) {
+            ref Field other = ref m.type.fields[i];
+            if other.name != m.field.name && !json_skipped(ref other) && json_key_of(ref other) == m.values.name {
+                (ref m).error(ref format "the key `{m.values.name}` is also the key of the field `{other.name}`: two members of an object cannot have one key");
+            }
+        }
+    }
+
+    // Why a field of this type cannot be written as JSON; empty if it may be.
+    compile str json_formless(ref str type_name) {
+        if starts_with(ref type_name, "ptr<") || starts_with(ref type_name, "extern ") {
+            return "an address in memory has no JSON form";
+        }
+        if starts_with(ref type_name, "function<") || starts_with(ref type_name, "routine ") {
+            return "a function has no JSON form";
+        }
+        if starts_with(ref type_name, "ref ") || starts_with(ref type_name, "borrow ") {
+            return "a reference has no JSON form";
+        }
+        if type_name == "str" {
+            return "a `str` cannot be read back from JSON (a `String` can)";
+        }
+        if ends_with(ref type_name, "]") {
+            return "an array or a slice cannot be read back from JSON (a `List` can)";
+        }
+        if starts_with(ref type_name, "heap<") {
+            return "a `heap` value has no JSON form";
+        }
+        return "";
+    }
+
+    // Whether a field carries `@json(skip = true)`.
+    compile bool json_skipped(ref Field field) {
+        for (int i in 0..(ref field.annotations).len()) {
+            ref Annotation carried = ref field.annotations[i];
+            if carried.name == "json" {
+                for (int k in 0..(ref carried.parameters).len()) {
+                    if carried.parameters[k] == "skip" && carried.values[k] == "true" {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    // The key of a field: the `name` of its `@json`, or else its name. A `name` is
+    // written as in the program, in quotes, which are left out here.
+    compile String json_key_of(ref Field field) {
+        for (int i in 0..(ref field.annotations).len()) {
+            ref Annotation carried = ref field.annotations[i];
+            if carried.name == "json" {
+                for (int k in 0..(ref carried.parameters).len()) {
+                    if carried.parameters[k] == "name" {
+                        ref String written = ref carried.values[k];
+                        int length = (ref written).len();
+                        if length > 2 {
+                            return new String(written[1..(length - 1)]);
+                        }
+                    }
+                }
+            }
+        }
+        return new String(ref field.name);
+    }
+}
+
+// What is wrong with a JSON value that is read as a value of a type.
+public type JsonReadError {
+    // Where in the value: the keys and the places in arrays from the value that was
+    // read, as `servers[1].port`. Empty for the value itself.
+    public String path;
+    // What is wrong there: "the key is missing", "expected a text, found a whole number".
+    public String message;
+}
+
+extend JsonReadError with Deepcopy auto;
+
+// Written as "`servers[1].port`: the key is missing", or the message alone where
+// the path is empty.
+extend JsonReadError with Show {
+    void show(ref self, borrow String out) {
+        if (ref self.path).len() > 0 {
+            (borrow out).push_str("`");
+            (borrow out).push_str(ref self.path);
+            (borrow out).push_str("`: ");
+        }
+        (borrow out).push_str(ref self.message);
+    }
+}
+
+// A value that is written as JSON and read back from it.
+//
+// `extend Type with Json auto;` writes the methods for a `type`: it is an object
+// with a member for each field, in the order of the fields, keyed by the field's name
+// or by the `name` of its `@json`. Reading it needs every key (a field that is a `T?`
+// may be missing: it is then `none`), and, unless the type says
+// `@json(ignore_unknown_keys = true)`, no other key. Every field that is not skipped
+// implements `Json`; an enum implements it by hand.
+public interface Json {
+    // The value as JSON.
+    JsonValue to_json(ref self);
+
+    // A value read from JSON, or what is wrong with it and where.
+    Self!JsonReadError from_json(ref JsonValue value);
+
+    // Reads `value` into this value. For a type of fields, what is read are the fields
+    // that are not skipped, and the others stay as they are; after an error, the
+    // fields before it have been read. A type that implements `Json` by hand writes
+    // it as `self = Type::from_json(ref value)?;`.
+    void!JsonReadError read_json(borrow self, ref JsonValue value);
+
+    // What `auto` writes uses only what std::json declares, so a file that
+    // implements `Json` this way needs no other import.
+    auto JsonValue to_json(ref self) {
+        mut JsonValue object = json_object();
+        for field in self {
+            if !(field has json && field.json.skip) {
+                mut str key = field.name;
+                if field has json && field.json.name != "" {
+                    key = field.json.name;
+                }
+                json_set(borrow object, ref key, (ref field.value).to_json());
+            }
+        }
+        return object;
+    }
+
+    auto Self!JsonReadError from_json(ref JsonValue value) {
+        mut Self result = new Self();
+        (borrow result).read_json(ref value)?;
+        return result;
+    }
+
+    auto void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        if !json_is_object(ref value) {
+            return json_expected("an object", ref value);
+        }
+        // How many members of the object are keys of fields.
+        mut int known = 0;
+        for field in self {
+            if !(field has json && field.json.skip) {
+                mut str key = field.name;
+                if field has json && field.json.name != "" {
+                    key = field.json.name;
+                }
+                if json_has(ref value, ref key) {
+                    known += 1;
+                }
+                json_read_member(borrow field.value, ref value, ref key)?;
+            }
+        }
+        mut bool strict = true;
+        if type has json && type.json.ignore_unknown_keys {
+            strict = false;
+        }
+        if strict && known < json_len(ref value) {
+            for (int i in 0..json_len(ref value)) {
+                str member = json_key(ref value, copy i);
+                mut bool found = false;
+                for field in self {
+                    if !(field has json && field.json.skip) {
+                        mut str key = field.name;
+                        if field has json && field.json.name != "" {
+                            key = field.json.name;
+                        }
+                        if key == member {
+                            found = true;
+                        }
+                    }
+                }
+                if !found {
+                    return json_unknown_key(ref member, type_name);
+                }
+            }
+        }
+        return;
+    }
+}
+
+// The value as JSON text, compact.
+public String json_encode<T: Json>(ref T value) {
+    return json_to_text(ref (ref value).to_json());
+}
+
+// A value read from JSON text. Text that is not JSON is an error whose message says
+// what is wrong and at which byte.
+public T!JsonReadError json_decode<T: Json>(ref str text) {
+    switch by json_try_parse(ref text) {
+        ok value => {
+            return T::from_json(ref value);
+        }
+        error why => {
+            return new JsonReadError(new String(""), format "this is not JSON: {why.message}, at byte {why.offset}");
+        }
+    }
+    return new JsonReadError(new String(""), new String(""));
+}
+
+// ----- reading, for what `auto` writes -----
+
+// Reads the member `key` of an object into `place`. A missing key is read as a null
+// value: a `T?` is then `none`; anything else is an error that says the key is missing.
+public void!JsonReadError json_read_member<T: Json>(borrow T place, ref JsonValue object, ref str key) {
+    if !json_has(ref object, ref key) {
+        switch by T::from_json(ref json_null_value) {
+            ok nothing => {
+                place = move nothing;
+                return;
+            }
+            error => {}
+        }
+        return new JsonReadError(new String(ref key), new String("the key is missing"));
+    }
+    switch by (borrow place).read_json(json_get(ref object, ref key)) {
+        ok => {}
+        error why => {
+            return json_inside(ref key, move why);
+        }
+    }
+    return;
+}
+
+// The error for a key of an object that is the key of no field of the type.
+public JsonReadError json_unknown_key(ref str key, ref str type_name) {
+    mut String written = new String("");
+    json_write_text(ref key, borrow written);
+    return new JsonReadError(new String(""), format "{written} is not a key of `{type_name}`");
+}
+
+// The error of a part, seen from the value around it: `key` or `[3]` goes in front
+// of its path.
+private JsonReadError json_inside(ref str step, move JsonReadError inner) {
+    mut JsonReadError outer = move inner;
+    mut String path = new String(ref step);
+    if (ref outer.path).len() > 0 {
+        if outer.path[0] != '[' {
+            (borrow path).push_byte('.');
+        }
+        (borrow path).push_str(ref outer.path);
+    }
+    outer.path = move path;
+    return outer;
+}
+
+private JsonReadError json_at_index(copy int index, move JsonReadError inner) {
+    return json_inside(ref format "[{index}]", move inner);
+}
+
+// What a value is, for a message: `null`, `true`, a number as it is written, or
+// what kind of value it is.
+private String json_found(ref JsonValue value) {
+    return switch by value {
+        JsonValue::Text => new String("a text"),
+        JsonValue::Array => new String("an array"),
+        JsonValue::Object => new String("an object"),
+        default => json_to_text(ref value),
+    };
+}
+
+private JsonReadError json_expected(ref str wanted, ref JsonValue found) {
+    return new JsonReadError(new String(""), format "expected {wanted}, found {json_found(ref found)}");
+}
+
+private JsonReadError json_too_large(ref JsonValue found, ref str type_name) {
+    return new JsonReadError(new String(""), format "{found} does not fit in a `{type_name}`");
+}
+
+// A whole number from `low` to `high`.
+private int!JsonReadError json_whole(ref JsonValue value, copy int low, copy int high, ref str type_name) {
+    switch by value {
+        JsonValue::Int n => {
+            if n < low || n > high {
+                return json_too_large(ref value, ref type_name);
+            }
+            return copy n;
+        }
+        // A whole number too large for an `int` is read as a float.
+        JsonValue::Float x => {
+            if x >= 9223372036854775807.0 || x <= -9223372036854775808.0 {
+                return json_too_large(ref value, ref type_name);
+            }
+        }
+        default => {}
+    }
+    return json_expected("a whole number", ref value);
+}
+
+// ----- the types of the language and of std -----
+
+extend int8 with Json {
+    JsonValue to_json(ref self) { return JsonValue::Int(self as int); }
+    int8!JsonReadError from_json(ref JsonValue value) {
+        int n = json_whole(ref value, -128, 127, "int8")?;
+        return n as int8;
+    }
+    void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        self = int8::from_json(ref value)?;
+        return;
+    }
+}
+
+extend int16 with Json {
+    JsonValue to_json(ref self) { return JsonValue::Int(self as int); }
+    int16!JsonReadError from_json(ref JsonValue value) {
+        int n = json_whole(ref value, -32768, 32767, "int16")?;
+        return n as int16;
+    }
+    void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        self = int16::from_json(ref value)?;
+        return;
+    }
+}
+
+extend int32 with Json {
+    JsonValue to_json(ref self) { return JsonValue::Int(self as int); }
+    int32!JsonReadError from_json(ref JsonValue value) {
+        int n = json_whole(ref value, -2147483648, 2147483647, "int32")?;
+        return n as int32;
+    }
+    void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        self = int32::from_json(ref value)?;
+        return;
+    }
+}
+
+extend int with Json {
+    JsonValue to_json(ref self) { return JsonValue::Int(copy self); }
+    int!JsonReadError from_json(ref JsonValue value) {
+        return json_whole(ref value, -9223372036854775808, 9223372036854775807, "int");
+    }
+    void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        self = int::from_json(ref value)?;
+        return;
+    }
+}
+
+extend uint8 with Json {
+    JsonValue to_json(ref self) { return JsonValue::Int(self as int); }
+    uint8!JsonReadError from_json(ref JsonValue value) {
+        int n = json_whole(ref value, 0, 255, "uint8")?;
+        return n as uint8;
+    }
+    void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        self = uint8::from_json(ref value)?;
+        return;
+    }
+}
+
+extend uint16 with Json {
+    JsonValue to_json(ref self) { return JsonValue::Int(self as int); }
+    uint16!JsonReadError from_json(ref JsonValue value) {
+        int n = json_whole(ref value, 0, 65535, "uint16")?;
+        return n as uint16;
+    }
+    void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        self = uint16::from_json(ref value)?;
+        return;
+    }
+}
+
+extend uint32 with Json {
+    JsonValue to_json(ref self) { return JsonValue::Int(self as int); }
+    uint32!JsonReadError from_json(ref JsonValue value) {
+        int n = json_whole(ref value, 0, 4294967295, "uint32")?;
+        return n as uint32;
+    }
+    void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        self = uint32::from_json(ref value)?;
+        return;
+    }
+}
+
+// A `uint64` above the largest `int` is written as a float, which keeps its first 15
+// to 17 digits, and read back as one. Near the largest `uint64` that rounds up to
+// 2^64, which does not fit when it is read back.
+extend uint64 with Json {
+    JsonValue to_json(ref self) {
+        if self <= 9223372036854775807 {
+            return JsonValue::Int(self as int);
+        }
+        return JsonValue::Float(self as float);
+    }
+    uint64!JsonReadError from_json(ref JsonValue value) {
+        switch by value {
+            JsonValue::Int n => {
+                if n < 0 {
+                    return json_too_large(ref value, "uint64");
+                }
+                return n as uint64;
+            }
+            // Above the largest `int`, every float is a whole number.
+            JsonValue::Float x => {
+                if x >= 18446744073709551616.0 || x <= -9223372036854775808.0 {
+                    return json_too_large(ref value, "uint64");
+                }
+                if x >= 9223372036854775808.0 {
+                    return x as uint64;
+                }
+            }
+            default => {}
+        }
+        return json_expected("a whole number", ref value);
+    }
+    void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        self = uint64::from_json(ref value)?;
+        return;
+    }
+}
+
+// A number that is not finite is written as `null` (JSON has no other way), and is
+// not read back.
+extend float with Json {
+    JsonValue to_json(ref self) { return JsonValue::Float(copy self); }
+    float!JsonReadError from_json(ref JsonValue value) {
+        if !json_is_number(ref value) {
+            return json_expected("a number", ref value);
+        }
+        return json_float(ref value);
+    }
+    void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        self = float::from_json(ref value)?;
+        return;
+    }
+}
+
+extend float32 with Json {
+    JsonValue to_json(ref self) { return JsonValue::Float(self as float); }
+    float32!JsonReadError from_json(ref JsonValue value) {
+        if !json_is_number(ref value) {
+            return json_expected("a number", ref value);
+        }
+        float x = json_float(ref value);
+        if x > 340282346638528859811704183484516925440.0 || x < -340282346638528859811704183484516925440.0 {
+            return json_too_large(ref value, "float32");
+        }
+        return x as float32;
+    }
+    void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        self = float32::from_json(ref value)?;
+        return;
+    }
+}
+
+extend bool with Json {
+    JsonValue to_json(ref self) { return JsonValue::Bool(copy self); }
+    bool!JsonReadError from_json(ref JsonValue value) {
+        switch by value {
+            JsonValue::Bool b => { return copy b; }
+            default => {}
+        }
+        return json_expected("a bool", ref value);
+    }
+    void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        self = bool::from_json(ref value)?;
+        return;
+    }
+}
+
+extend String with Json {
+    JsonValue to_json(ref self) { return JsonValue::Text(new String(ref self)); }
+    String!JsonReadError from_json(ref JsonValue value) {
+        switch by value {
+            JsonValue::Text s => { return new String(ref s); }
+            default => {}
+        }
+        return json_expected("a text", ref value);
+    }
+    void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        self = String::from_json(ref value)?;
+        return;
+    }
+}
+
+// Any JSON value, as it is: for a part whose shape is not fixed.
+extend JsonValue with Json {
+    JsonValue to_json(ref self) { return deep self; }
+    JsonValue!JsonReadError from_json(ref JsonValue value) { return deep value; }
+    void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        self = deep value;
+        return;
+    }
+}
+
+// `none` is `null`.
+extend<T: Json> T? with Json {
+    JsonValue to_json(ref self) {
+        switch by self {
+            some value => { return (ref value).to_json(); }
+            none => {}
+        }
+        return JsonValue::Null;
+    }
+    T?!JsonReadError from_json(ref JsonValue value) {
+        if json_is_null(ref value) {
+            return none;
+        }
+        T inner = T::from_json(ref value)?;
+        return move inner;
+    }
+    void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        if json_is_null(ref value) {
+            self = none;
+            return;
+        }
+        T inner = T::from_json(ref value)?;
+        self = move inner;
+        return;
+    }
+}
+
+// An array.
+extend<T: Json> List<T> with Json {
+    JsonValue to_json(ref self) {
+        mut List<JsonValue> items = new List<JsonValue>();
+        for (int i in 0..(ref self).len()) {
+            (borrow items).push((ref self[i]).to_json());
+        }
+        return JsonValue::Array(move items);
+    }
+    List<T>!JsonReadError from_json(ref JsonValue value) {
+        if !json_is_array(ref value) {
+            return json_expected("an array", ref value);
+        }
+        mut List<T> result = new List<T>();
+        for (int i in 0..json_len(ref value)) {
+            switch by T::from_json(json_item(ref value, copy i)) {
+                ok item => { (borrow result).push(move item); }
+                error why => { return json_at_index(copy i, move why); }
+            }
+        }
+        return result;
+    }
+    void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        self = List<T>::from_json(ref value)?;
+        return;
+    }
+}
+
+// An object, with a member for each entry in the order of the map.
+extend<T: Json> Map<String, T> with Json {
+    JsonValue to_json(ref self) {
+        mut List<JsonMember> members = new List<JsonMember>();
+        for (int i in 0..(ref self).len()) {
+            (borrow members).push(new JsonMember(new String((ref self).key_at(copy i)), (ref (ref self).value_at(copy i)).to_json()));
+        }
+        return JsonValue::Object(move members);
+    }
+    Map<String, T>!JsonReadError from_json(ref JsonValue value) {
+        if !json_is_object(ref value) {
+            return json_expected("an object", ref value);
+        }
+        mut Map<String, T> result = new Map<String, T>();
+        for (int i in 0..json_len(ref value)) {
+            str key = json_key(ref value, copy i);
+            switch by T::from_json(json_item(ref value, copy i)) {
+                ok item => { (borrow result).insert(new String(ref key), move item); }
+                error why => { return json_inside(ref key, move why); }
+            }
+        }
+        return result;
+    }
+    void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        self = Map<String, T>::from_json(ref value)?;
+        return;
+    }
+}
+
+// A tuple is an array of its parts.
+private void!JsonReadError json_tuple_length(ref JsonValue value, copy int length) {
+    if !json_is_array(ref value) {
+        return json_expected(ref format "an array of {length} items", ref value);
+    }
+    int found = json_len(ref value);
+    if found != length {
+        return new JsonReadError(new String(""), format "expected an array of {length} items, found one of {found}");
+    }
+    return;
+}
+
+private T!JsonReadError json_from<T: Json>(ref JsonValue value) {
+    return T::from_json(ref value);
+}
+
+private T!JsonReadError json_part<T: Json>(ref JsonValue value, copy int index) {
+    switch by T::from_json(json_item(ref value, copy index)) {
+        ok part => { return move part; }
+        error why => { return json_at_index(copy index, move why); }
+    }
+    return new JsonReadError(new String(""), new String(""));
+}
+
+extend<A: Json, B: Json> (A, B) with Json {
+    JsonValue to_json(ref self) {
+        return json_append(json_append(json_array(), (ref self.0).to_json()), (ref self.1).to_json());
+    }
+    (A, B)!JsonReadError from_json(ref JsonValue value) {
+        json_tuple_length(ref value, 2)?;
+        A a = json_part::<A>(ref value, 0)?;
+        B b = json_part::<B>(ref value, 1)?;
+        return (move a, move b);
+    }
+    void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        self = json_from::<(A, B)>(ref value)?;
+        return;
+    }
+}
+
+extend<A: Json, B: Json, C: Json> (A, B, C) with Json {
+    JsonValue to_json(ref self) {
+        return json_append(json_append(json_append(json_array(), (ref self.0).to_json()), (ref self.1).to_json()), (ref self.2).to_json());
+    }
+    (A, B, C)!JsonReadError from_json(ref JsonValue value) {
+        json_tuple_length(ref value, 3)?;
+        A a = json_part::<A>(ref value, 0)?;
+        B b = json_part::<B>(ref value, 1)?;
+        C c = json_part::<C>(ref value, 2)?;
+        return (move a, move b, move c);
+    }
+    void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        self = json_from::<(A, B, C)>(ref value)?;
+        return;
     }
 }
