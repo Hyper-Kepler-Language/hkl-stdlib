@@ -9,20 +9,36 @@ import std::string;
 
 private extern "C" {
     int32 time_now(copy ptr<uint8> spec, copy int32 base) as "timespec_get" windows "_timespec64_get";
-    int clock();
-    // A clock that only goes forward: Windows counts in ticks of its own frequency,
-    // the others fill in seconds and nanoseconds.
-    int32 win_counter(copy ptr<int> ticks) as "QueryPerformanceCounter";
-    int32 win_frequency(copy ptr<int> ticks) as "QueryPerformanceFrequency";
-    int32 steady_now(copy int32 clock, copy ptr<uint8> spec) as "clock_gettime";
-    // The time of day where the machine stands, as the parts of a date. Windows takes
-    // the two the other way round.
-    int32 win_local_parts(copy ptr<uint8> parts, copy ptr<int> seconds) as "_localtime64_s";
-    ptr<uint8> local_parts(copy ptr<int> seconds, copy ptr<uint8> parts) as "localtime_r";
-    // Sleeps for seconds and nanoseconds, on the systems that are not Windows.
-    int32 short_sleep(copy ptr<uint8> wanted, copy ptr<uint8> left) as "nanosleep";
-    // Lets another thread run.
-    int32 yield_now() as "sched_yield" windows "SwitchToThread";
+    // Processor time: a `long` of C, which has 32 bits on Windows.
+    when windows { int32 } else { int } clock();
+    when windows {
+        // A clock that only goes forward, in ticks of its own frequency.
+        int32 win_counter(copy ptr<int> ticks) as "QueryPerformanceCounter";
+        int32 win_frequency(copy ptr<int> ticks) as "QueryPerformanceFrequency";
+        // The time of day where the machine stands, as the parts of a date.
+        int32 win_local_parts(copy ptr<uint8> parts, copy ptr<int> seconds) as "_localtime64_s";
+        // Lets another thread run.
+        int32 yield_now() as "SwitchToThread";
+    } else {
+        // A clock that only goes forward, in seconds and nanoseconds.
+        int32 steady_now(copy int32 clock, copy ptr<uint8> spec) as "clock_gettime";
+        // The time of day where the machine stands, as the parts of a date.
+        ptr<uint8> local_parts(copy ptr<int> seconds, copy ptr<uint8> parts) as "localtime_r";
+        // Sleeps for seconds and nanoseconds.
+        int32 short_sleep(copy ptr<uint8> wanted, copy ptr<uint8> left) as "nanosleep";
+    }
+}
+
+when windows {
+    // How many ticks of `clock` make a millisecond: `CLOCKS_PER_SEC` is 1000 here.
+    private const int clock_ticks_per_ms = 1;
+    // How long before its end `pause_for` stops sleeping and looks at the clock, in
+    // nanoseconds: a sleep of Windows is only exact to 16 milliseconds.
+    private const int pause_margin = 16000000;
+} else {
+    // `CLOCKS_PER_SEC` is 1000000.
+    private const int clock_ticks_per_ms = 1000;
+    private const int pause_margin = 2000000;
 }
 
 // Milliseconds since the start of 1970.
@@ -45,8 +61,8 @@ public int now_ns() {
 
 // Nanoseconds on the clock that only goes forward, counted from some moment in the
 // past.
-private int steady_ns() {
-    if on_windows() {
+when windows {
+    private int steady_ns() {
         mut int ticks = 0;
         mut int frequency = 1;
         unsafe {
@@ -56,14 +72,22 @@ private int steady_ns() {
         // In two parts, so that the multiplication cannot overflow.
         return (ticks / frequency) * 1000000000 + ((ticks % frequency) * 1000000000) / frequency;
     }
-    // The number of the clock: `CLOCK_MONOTONIC` is 1 on Linux and 6 on macOS.
-    int32 monotonic = if on_macos() { 6; } else { 1; };
-    // Seconds, then nanoseconds: 64 bits each where this clock exists.
-    mut int[2] spec = [0; 2];
-    unsafe {
-        steady_now(copy monotonic, ((borrow spec) as ptr<int[2]>) as ptr<uint8>);
+} else {
+    private int steady_ns() {
+        // Seconds, then nanoseconds: 64 bits each where this clock exists.
+        mut int[2] spec = [0; 2];
+        unsafe {
+            steady_now(copy monotonic_clock, ((borrow spec) as ptr<int[2]>) as ptr<uint8>);
+        }
+        return spec[0] * 1000000000 + spec[1];
     }
-    return spec[0] * 1000000000 + spec[1];
+}
+
+// The number of the clock `CLOCK_MONOTONIC`.
+when macos {
+    private const int32 monotonic_clock = 6;
+} else when linux {
+    private const int32 monotonic_clock = 1;
 }
 
 // Microseconds on a clock that only goes forward, counted from some moment in the
@@ -76,12 +100,8 @@ public int steady_us() {
 // Milliseconds of processor time this program has used so far. The difference
 // between two calls says how long the work between them took.
 public int cpu_ms() {
-    int ticks = unsafe { clock(); };
-    // Windows counts in milliseconds, in 32 bits; the others in microseconds.
-    if on_windows() {
-        return (ticks as int32) as int;
-    }
-    return ticks / 1000;
+    int ticks = unsafe { clock(); } as int;
+    return ticks / clock_ticks_per_ms;
 }
 
 // Waits for this many milliseconds. A task that is asked to stop while it waits
@@ -333,8 +353,7 @@ public void! pause_for(copy Duration time) {
         return;
     }
     int until = steady_ns() + wanted;
-    int margin = if on_windows() { 16000000; } else { 2000000; };
-    int rough = (wanted - margin) / 1000000;
+    int rough = (wanted - pause_margin) / 1000000;
     if rough > 0 {
         if !hkl_pause(copy rough) {
             return Error::Cancelled;
@@ -345,22 +364,29 @@ public void! pause_for(copy Duration time) {
         if hkl_cancelled() {
             return Error::Cancelled;
         }
-        if on_windows() {
-            unsafe {
-                yield_now();
-            }
-        } else {
-            // Seconds, then nanoseconds: never more than a millisecond at a time, to
-            // find out soon when the task is asked to stop.
-            mut int[2] spec = [0; 2];
-            spec[1] = if left > 1000000 { 1000000; } else { left; };
-            unsafe {
-                short_sleep(((borrow spec) as ptr<int[2]>) as ptr<uint8>, 0 as ptr<uint8>);
-            }
-        }
+        wait_a_little(copy left);
         left = until - steady_ns();
     }
     return;
+}
+
+// The wait of the last part of `pause_for`, with `left` nanoseconds to go.
+when windows {
+    private void wait_a_little(copy int left) {
+        unsafe {
+            yield_now();
+        }
+    }
+} else {
+    private void wait_a_little(copy int left) {
+        // Seconds, then nanoseconds: never more than a millisecond at a time, to find
+        // out soon when the task is asked to stop.
+        mut int[2] spec = [0; 2];
+        spec[1] = if left > 1000000 { 1000000; } else { left; };
+        unsafe {
+            short_sleep(((borrow spec) as ptr<int[2]>) as ptr<uint8>, 0 as ptr<uint8>);
+        }
+    }
 }
 
 // ----- dates -----
@@ -478,13 +504,7 @@ public int local_offset(copy int unix_seconds) {
     mut int[8] room = [0; 8];
     ptr<uint8> parts = ((borrow room) as ptr<int[8]>) as ptr<uint8>;
     mut int seconds = copy unix_seconds;
-    mut bool known = false;
-    if on_windows() {
-        known = unsafe { win_local_parts(copy parts, (borrow seconds) as ptr<int>) == 0; };
-    } else {
-        known = unsafe { (local_parts((borrow seconds) as ptr<int>, copy parts) as int) != 0; };
-    }
-    if !known {
+    if !local_date(copy parts, (borrow seconds) as ptr<int>) {
         return 0;
     }
     ptr<int32> fields = parts as ptr<int32>;
@@ -496,6 +516,18 @@ public int local_offset(copy int unix_seconds) {
     int year = unsafe { (fields[5] as int) + 1900; };
     int local = days_from_date(copy year, copy month, copy day) * 86400 + hour * 3600 + minute * 60 + second;
     return local - unix_seconds;
+}
+
+// Fills in the parts of the date where the machine stands for the seconds at
+// `seconds`; whether it could. Windows takes the two the other way round.
+when windows {
+    private bool local_date(copy ptr<uint8> parts, copy ptr<int> seconds) {
+        return unsafe { win_local_parts(copy parts, copy seconds) == 0; };
+    }
+} else {
+    private bool local_date(copy ptr<uint8> parts, copy ptr<int> seconds) {
+        return unsafe { (local_parts(copy seconds, copy parts) as int) != 0; };
+    }
 }
 
 // A moment as a date and a time of day. `offset` says how many seconds its clock is

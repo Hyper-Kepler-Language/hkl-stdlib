@@ -14,8 +14,10 @@ import std::string;
 import std::sync;
 
 private extern "C" {
-    // Only on Windows: whether a file of the C library turns "\r\n" into "\n" and back.
-    int32 hkl_set_file_mode(copy int32 file, copy int32 translation) as "_setmode";
+    when windows {
+        // Whether a file of the C library turns "\r\n" into "\n" and back.
+        int32 hkl_set_file_mode(copy int32 file, copy int32 translation) as "_setmode";
+    }
     // Bytes from a file of the system; 0 is the input. Gives how many came, 0 at the
     // end, less than 0 on failure.
     int32 io_read(copy int32 file, copy ptr<uint8> into, copy uint64 count) as "read" windows "_read";
@@ -197,21 +199,26 @@ private int input_byte() {
 // turns "\r\n" into "\n" and takes a Ctrl+Z for the end of the input; elsewhere
 // it does neither, and this does nothing.
 public void input_as_bytes() {
-    if on_windows() {
-        unsafe {
-            hkl_set_file_mode(0, 32768);
-        }
-    }
+    file_as_bytes(0);
 }
 
 // Writes the output byte for byte as it is given. On Windows the C library
 // otherwise writes every "\n" as "\r\n"; elsewhere this does nothing.
 public void output_as_bytes() {
     hkl_flush();
-    if on_windows() {
+    file_as_bytes(1);
+}
+
+// Makes a file of the C library read and write its bytes as they are.
+when windows {
+    private void file_as_bytes(copy int32 file) {
+        // 32768: binary, without translation.
         unsafe {
-            hkl_set_file_mode(1, 32768);
+            hkl_set_file_mode(copy file, 32768);
         }
+    }
+} else {
+    private void file_as_bytes(copy int32 file) {
     }
 }
 

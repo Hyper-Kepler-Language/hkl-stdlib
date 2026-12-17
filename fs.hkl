@@ -37,46 +37,48 @@ private extern "C" {
     int32 fs_chdir(copy ptr<uint8> name) as "chdir" windows "_wchdir";
     ptr<uint8> fs_getcwd(copy ptr<uint8> buffer, copy uint64 size) as "getcwd" windows "_wgetcwd";
     int32 fs_rmdir(copy ptr<uint8> name) as "rmdir" windows "_wrmdir";
-    ptr<uint8> fs_getenv(copy ptr<uint8> name) as "getenv";
-    ptr<uint8> fs_copy_bytes(copy ptr<uint8> to, copy ptr<uint8> from, copy uint64 count) as "memcpy";
-    uint64 fs_text_length(copy ptr<uint8> text) as "strlen";
-    ptr<uint8> fs_malloc(copy uint64 size) as "malloc";
+    // Where the C library keeps the number of the last error.
+    ptr<int32> fs_errno() as "__errno_location" windows "_errno" macos "__error";
 
-    // Where the C library keeps the number of the last error: one name per system.
-    ptr<int32> fs_errno_windows() as "_errno";
-    ptr<int32> fs_errno_linux() as "__errno_location";
-    ptr<int32> fs_errno_macos() as "__error";
-
-    // Windows only.
-    // What a path is, as bits; all bits set if there is nothing.
-    uint32 fs_attributes(copy ptr<uint8> name) as "GetFileAttributesW";
-    // The same with size and times: 36 bytes, see `file_info_of`.
-    int32 fs_attributes_more(copy ptr<uint8> name, copy int32 level, copy ptr<uint8> out) as "GetFileAttributesExW";
-    uint32 fs_last_error() as "GetLastError";
-    int32 fs_move_windows(copy ptr<uint8> from, copy ptr<uint8> to, copy uint32 how) as "MoveFileExW";
-    uint32 fs_temp_windows(copy uint32 size, copy ptr<uint8> buffer) as "GetTempPathW";
-    int32 fs_mkdir_windows(copy ptr<uint8> name) as "_wmkdir";
-    // The entries of a directory that fit a pattern, one after the other.
-    int fs_find_first(copy ptr<uint8> pattern, copy ptr<uint8> entry) as "_wfindfirst64";
-    int32 fs_find_next(copy int search, copy ptr<uint8> entry) as "_wfindnext64";
-    int32 fs_find_close(copy int search) as "_findclose";
-
-    // The others.
-    int32 fs_mkdir(copy ptr<uint8> name, copy uint32 rights) as "mkdir";
-    int32 fs_rename(copy ptr<uint8> from, copy ptr<uint8> to) as "rename";
-    // A directory that is open, and its entries one after the other. An entry is read
-    // with 64-bit numbers of files: on macOS for x64 the plain names are older
-    // functions with a smaller entry, so the newer pair is asked for there.
-    ptr<uint8> fs_opendir(copy ptr<uint8> name) as "opendir" macos x64 "opendir$INODE64";
-    ptr<uint8> fs_readdir(copy ptr<uint8> directory) as "readdir" macos x64 "readdir$INODE64";
-    int32 fs_closedir(copy ptr<uint8> directory) as "closedir";
-    // Linux: a call of the system by its number. `statx` is asked this way, because its
-    // answer has the same form on every processor and the call needs no newer C library.
-    int fs_syscall(copy int number, ...) as "syscall";
-    // macOS: what a path is; `fs_lstat` does not follow a link. Read with 64-bit
-    // numbers of files too, as the entries above.
-    int32 fs_stat(copy ptr<uint8> name, copy ptr<uint8> out) as "stat" macos x64 "stat$INODE64";
-    int32 fs_lstat(copy ptr<uint8> name, copy ptr<uint8> out) as "lstat" macos x64 "lstat$INODE64";
+    when windows {
+        ptr<uint8> fs_copy_bytes(copy ptr<uint8> to, copy ptr<uint8> from, copy uint64 count) as "memcpy";
+        ptr<uint8> fs_malloc(copy uint64 size) as "malloc";
+        // What a path is, as bits; all bits set if there is nothing.
+        uint32 fs_attributes(copy ptr<uint8> name) as "GetFileAttributesW";
+        // The same with size and times: 36 bytes, see `look`.
+        int32 fs_attributes_more(copy ptr<uint8> name, copy int32 level, copy ptr<uint8> out) as "GetFileAttributesExW";
+        uint32 fs_last_error() as "GetLastError";
+        int32 fs_move_windows(copy ptr<uint8> from, copy ptr<uint8> to, copy uint32 how) as "MoveFileExW";
+        uint32 fs_temp_windows(copy uint32 size, copy ptr<uint8> buffer) as "GetTempPathW";
+        int32 fs_mkdir_windows(copy ptr<uint8> name) as "_wmkdir";
+        // The entries of a directory that fit a pattern, one after the other.
+        int fs_find_first(copy ptr<uint8> pattern, copy ptr<uint8> entry) as "_wfindfirst64";
+        int32 fs_find_next(copy int search, copy ptr<uint8> entry) as "_wfindnext64";
+        int32 fs_find_close(copy int search) as "_findclose";
+    } else {
+        ptr<uint8> fs_getenv(copy ptr<uint8> name) as "getenv";
+        uint64 fs_text_length(copy ptr<uint8> text) as "strlen";
+        int32 fs_mkdir(copy ptr<uint8> name, copy uint32 rights) as "mkdir";
+        int32 fs_rename(copy ptr<uint8> from, copy ptr<uint8> to) as "rename";
+        // A directory that is open, and its entries one after the other. An entry is
+        // read with 64-bit numbers of files: on macOS for x64 the plain names are older
+        // functions with a smaller entry, so the newer pair is asked for there.
+        ptr<uint8> fs_opendir(copy ptr<uint8> name) as "opendir" macos x64 "opendir$INODE64";
+        ptr<uint8> fs_readdir(copy ptr<uint8> directory) as "readdir" macos x64 "readdir$INODE64";
+        int32 fs_closedir(copy ptr<uint8> directory) as "closedir";
+    }
+    when macos {
+        // What a path is; `fs_lstat` does not follow a link. Read with 64-bit numbers
+        // of files too, as the entries above.
+        int32 fs_stat(copy ptr<uint8> name, copy ptr<uint8> out) as "stat" macos x64 "stat$INODE64";
+        int32 fs_lstat(copy ptr<uint8> name, copy ptr<uint8> out) as "lstat" macos x64 "lstat$INODE64";
+    }
+    when linux {
+        // A call of the system by its number. `statx` is asked this way, because its
+        // answer has the same form on every processor and the call needs no newer C
+        // library.
+        int fs_syscall(copy int number, ...) as "syscall";
+    }
 }
 
 // How many bytes are read or written at a time where a file is worked on in pieces.
@@ -86,20 +88,7 @@ private const int piece_size = 65536;
 
 // The number of the last error of the C library.
 private int last_errno() {
-    mut int code = 0;
-    if on_windows() {
-        ptr<int32> place = unsafe { fs_errno_windows(); };
-        code = unsafe { place[0] as int; };
-    } else {
-        if on_macos() {
-            ptr<int32> place = unsafe { fs_errno_macos(); };
-            code = unsafe { place[0] as int; };
-        } else {
-            ptr<int32> place = unsafe { fs_errno_linux(); };
-            code = unsafe { place[0] as int; };
-        }
-    }
-    return code;
+    return unsafe { fs_errno()[0] as int; };
 }
 
 // The error for a number of the C library. These numbers are the same on Windows,
@@ -113,20 +102,6 @@ private Error error_of(copy int code) {
         13 => Error::PermissionDenied,
         17 => Error::AlreadyExists,
         22 => Error::InvalidArgument,
-        default => Error::Io,
-    };
-}
-
-// The error for a number of Windows itself (`GetLastError`).
-private Error error_of_windows(copy int code) {
-    return switch by code {
-        2 => Error::NotFound,
-        3 => Error::NotFound,
-        5 => Error::PermissionDenied,
-        80 => Error::AlreadyExists,
-        183 => Error::AlreadyExists,
-        87 => Error::InvalidArgument,
-        123 => Error::InvalidArgument,
         default => Error::Io,
     };
 }
@@ -155,18 +130,16 @@ private int number64(copy ptr<uint8> data, copy int offset) {
     return unsafe { copy place[0]; };
 }
 
-// The text that C left at `start`, up to its zero byte.
-private String text_at(copy ptr<uint8> start) {
-    int length = unsafe { fs_text_length(copy start) as int; };
-    return new String(unsafe { str_from(copy start, copy length); });
-}
-
 // A name of a file, or another text, as the system takes it, with a zero at its end:
 // UTF-16 on Windows, where the functions that take bytes read them in the code page
 // of the system and not as UTF-8, and UTF-8 elsewhere. Given back with
 // `hkl_c_string_free`.
-private ptr<uint8> system_name(ref str text) {
-    if on_windows() {
+//
+// `system_text` is the text the system left at `start`, up to its zero: UTF-16 on
+// Windows, where half of a pair that stands alone becomes U+FFFD, and UTF-8
+// elsewhere.
+when windows {
+    private ptr<uint8> system_name(ref str text) {
         List<uint16> units = to_utf16(ref text);
         int count = (ref units).len();
         ptr<uint8> out = unsafe { fs_malloc(((count + 1) * 2) as uint64); };
@@ -185,13 +158,8 @@ private ptr<uint8> system_name(ref str text) {
         }
         return out;
     }
-    return hkl_c_string(ref text);
-}
 
-// The text the system left at `start`, up to its zero: UTF-16 on Windows, where half
-// of a pair that stands alone becomes U+FFFD, and UTF-8 elsewhere.
-private String system_text(copy ptr<uint8> start) {
-    if on_windows() {
+    private String system_text(copy ptr<uint8> start) {
         ptr<uint16> units = start as ptr<uint16>;
         mut int count = 0;
         while unsafe { units[count] != 0; } {
@@ -203,7 +171,34 @@ private String system_text(copy ptr<uint8> start) {
         uint16[] all = unsafe { slice_of::<uint16>(copy units, copy count); };
         return from_utf16_lossy(ref all);
     }
-    return text_at(copy start);
+
+    // The error for a number of Windows itself (`GetLastError`).
+    private Error error_of_windows(copy int code) {
+        return switch by code {
+            2 => Error::NotFound,
+            3 => Error::NotFound,
+            5 => Error::PermissionDenied,
+            80 => Error::AlreadyExists,
+            183 => Error::AlreadyExists,
+            87 => Error::InvalidArgument,
+            123 => Error::InvalidArgument,
+            default => Error::Io,
+        };
+    }
+} else {
+    private ptr<uint8> system_name(ref str text) {
+        return hkl_c_string(ref text);
+    }
+
+    private String system_text(copy ptr<uint8> start) {
+        return text_at(copy start);
+    }
+
+    // The text that C left at `start`, up to its zero byte.
+    private String text_at(copy ptr<uint8> start) {
+        int length = unsafe { fs_text_length(copy start) as int; };
+        return new String(unsafe { str_from(copy start, copy length); });
+    }
 }
 
 // Where the bytes of a slice start. Only for a slice that is not empty.
@@ -661,26 +656,33 @@ public void! copy_file(ref str from, ref str to) {
 public void! rename(ref str from, ref str to) {
     ptr<uint8> old = system_name(ref from);
     ptr<uint8> fresh = system_name(ref to);
-    mut bool done = false;
-    mut Error why = Error::Io;
-    if on_windows() {
-        // 1 is "replace what is there", 2 "copy if it is another disk".
-        done = unsafe { fs_move_windows(copy old, copy fresh, 3) != 0; };
-        if !done {
-            why = error_of_windows(unsafe { fs_last_error() as int; });
-        }
-    } else {
-        done = unsafe { fs_rename(copy old, copy fresh) == 0; };
-        if !done {
-            why = failure();
-        }
-    }
+    Error? failed = move_name(copy old, copy fresh);
     unsafe { hkl_c_string_free(copy old); }
     unsafe { hkl_c_string_free(copy fresh); }
-    if !done {
-        return why;
+    switch by failed {
+        some why => { return why; }
+        none => {}
     }
     return;
+}
+
+// Gives the thing at the name `from` the name `to`, as `rename` does; `none` if it
+// worked, else why not.
+when windows {
+    private Error? move_name(copy ptr<uint8> from, copy ptr<uint8> to) {
+        // 1 is "replace what is there", 2 "copy if it is another disk".
+        if unsafe { fs_move_windows(copy from, copy to, 3) == 0; } {
+            return error_of_windows(unsafe { fs_last_error() as int; });
+        }
+        return none;
+    }
+} else {
+    private Error? move_name(copy ptr<uint8> from, copy ptr<uint8> to) {
+        if unsafe { fs_rename(copy from, copy to) != 0; } {
+            return failure();
+        }
+        return none;
+    }
 }
 
 // ----- what a path is -----
@@ -726,96 +728,6 @@ private type Looked {
     int changed;
 }
 
-// Asks the system about a path. With `follow`, a link is followed to what it names.
-private Looked look(ref str path, copy bool follow) {
-    mut Looked seen = new Looked(false, Error::NotFound, FileKind::Other, 0, 0);
-    ptr<uint8> name = system_name(ref path);
-    ptr<uint8> data = unsafe { hkl_mem_alloc(256); };
-    if on_windows() {
-        // 36 bytes: the bits of `fs_attributes`, three times of 8 bytes each (made,
-        // read, changed) and the size as two halves, the upper one first.
-        if unsafe { fs_attributes_more(copy name, 0, copy data); } == 0 {
-            seen.why = error_of_windows(unsafe { fs_last_error() as int; });
-        } else {
-            int bits = number32(copy data, 0);
-            seen.found = true;
-            // 16 is "a directory", 1024 "a link or something like it".
-            if !follow && (bits & 1024) != 0 {
-                seen.kind = FileKind::Link;
-            } else {
-                if (bits & 16) != 0 {
-                    seen.kind = FileKind::Directory;
-                } else {
-                    seen.kind = FileKind::File;
-                }
-            }
-            seen.size = number32(copy data, 28) * 4294967296 + number32(copy data, 32);
-            // Counted in steps of 100 nanoseconds since the start of 1601.
-            int steps = number32(copy data, 24) * 4294967296 + number32(copy data, 20);
-            seen.changed = steps / 10000000 - 11644473600;
-        }
-    } else {
-        // The bits that say what it is, the size and the time of the last change.
-        mut int bits = 0;
-        mut bool asked = false;
-        if on_macos() {
-            // `stat` as the system fills it in: the bits at byte 4 (two bytes), the
-            // time of the last change at 48, the size at 96.
-            mut int32 result = 0;
-            if follow {
-                result = unsafe { fs_stat(copy name, copy data); };
-            } else {
-                result = unsafe { fs_lstat(copy name, copy data); };
-            }
-            if result == 0 {
-                asked = true;
-                bits = number32(copy data, 4) & 65535;
-                seen.changed = number64(copy data, 48);
-                seen.size = number64(copy data, 96);
-            }
-        } else {
-            // `statx`: -100 is "from the current directory", 256 "do not follow a
-            // link", 2047 "the usual facts". Its number is 332 on x64 and 291 on
-            // arm64; the wrong one answers 38, "no such call". The answer has the bits
-            // at byte 28 (two bytes), the size at 40, the time of the last change at 112.
-            int how = if follow { 0; } else { 256; };
-            mut int result = unsafe { fs_syscall(332, -100, copy name, copy how, 2047, copy data); };
-            if result != 0 && last_errno() == 38 {
-                result = unsafe { fs_syscall(291, -100, copy name, copy how, 2047, copy data); };
-            }
-            if result == 0 {
-                asked = true;
-                bits = number32(copy data, 28) & 65535;
-                seen.size = number64(copy data, 40);
-                seen.changed = number64(copy data, 112);
-            }
-        }
-        if asked {
-            seen.found = true;
-            // The upper bits say what it is: 16384 a directory, 32768 a file, 40960 a link.
-            int what = bits & 61440;
-            if what == 16384 {
-                seen.kind = FileKind::Directory;
-            } else {
-                if what == 32768 {
-                    seen.kind = FileKind::File;
-                } else {
-                    if what == 40960 {
-                        seen.kind = FileKind::Link;
-                    } else {
-                        seen.kind = FileKind::Other;
-                    }
-                }
-            }
-        } else {
-            seen.why = failure();
-        }
-    }
-    unsafe { hkl_mem_free(copy data); }
-    unsafe { hkl_c_string_free(copy name); }
-    return seen;
-}
-
 // What the system knows about the file or directory at `path`. A link is followed.
 // Fails with `Error::NotFound` if there is nothing.
 public FileInfo! file_info(ref str path) {
@@ -841,22 +753,135 @@ public bool is_file(ref str path) {
 // Whether `path` is a directory.
 public bool is_dir(ref str path) {
     ptr<uint8> name = system_name(ref path);
-    mut bool found = false;
-    if on_windows() {
-        uint32 bits = unsafe { fs_attributes(copy name); };
-        // 16 is "a directory".
-        found = bits != 4294967295 && (bits & 16) != 0;
-    } else {
-        ptr<uint8> directory = unsafe { fs_opendir(copy name); };
-        if (directory as int) != 0 {
-            found = true;
-            unsafe {
-                fs_closedir(copy directory);
-            }
-        }
-    }
+    bool found = is_directory_name(copy name);
     unsafe { hkl_c_string_free(copy name); }
     return found;
+}
+
+// Asks the system about a path. With `follow`, a link is followed to what it names.
+// `is_directory_name` asks only whether a name, as `system_name` makes it, is a
+// directory.
+when windows {
+    private Looked look(ref str path, copy bool follow) {
+        mut Looked seen = new Looked(false, Error::NotFound, FileKind::Other, 0, 0);
+        ptr<uint8> name = system_name(ref path);
+        ptr<uint8> data = unsafe { hkl_mem_alloc(256); };
+        // 36 bytes: the bits of `fs_attributes`, three times of 8 bytes each (made,
+        // read, changed) and the size as two halves, the upper one first.
+        if unsafe { fs_attributes_more(copy name, 0, copy data); } == 0 {
+            seen.why = error_of_windows(unsafe { fs_last_error() as int; });
+        } else {
+            int bits = number32(copy data, 0);
+            seen.found = true;
+            // 16 is "a directory", 1024 "a link or something like it".
+            if !follow && (bits & 1024) != 0 {
+                seen.kind = FileKind::Link;
+            } else {
+                if (bits & 16) != 0 {
+                    seen.kind = FileKind::Directory;
+                } else {
+                    seen.kind = FileKind::File;
+                }
+            }
+            seen.size = number32(copy data, 28) * 4294967296 + number32(copy data, 32);
+            // Counted in steps of 100 nanoseconds since the start of 1601.
+            int steps = number32(copy data, 24) * 4294967296 + number32(copy data, 20);
+            seen.changed = steps / 10000000 - 11644473600;
+        }
+        unsafe { hkl_mem_free(copy data); }
+        unsafe { hkl_c_string_free(copy name); }
+        return seen;
+    }
+
+    private bool is_directory_name(copy ptr<uint8> name) {
+        uint32 bits = unsafe { fs_attributes(copy name); };
+        // 16 is "a directory".
+        return bits != 4294967295 && (bits & 16) != 0;
+    }
+} else {
+    private Looked look(ref str path, copy bool follow) {
+        mut Looked seen = new Looked(false, Error::NotFound, FileKind::Other, 0, 0);
+        ptr<uint8> name = system_name(ref path);
+        ptr<uint8> data = unsafe { hkl_mem_alloc(256); };
+        if ask_about(copy name, copy follow, copy data) {
+            seen.found = true;
+            int bits = number32(copy data, copy mode_place) & 65535;
+            seen.size = number64(copy data, copy size_place);
+            seen.changed = number64(copy data, copy changed_place);
+            // The upper bits say what it is: 16384 a directory, 32768 a file, 40960 a
+            // link.
+            int what = bits & 61440;
+            if what == 16384 {
+                seen.kind = FileKind::Directory;
+            } else {
+                if what == 32768 {
+                    seen.kind = FileKind::File;
+                } else {
+                    if what == 40960 {
+                        seen.kind = FileKind::Link;
+                    } else {
+                        seen.kind = FileKind::Other;
+                    }
+                }
+            }
+        } else {
+            seen.why = failure();
+        }
+        unsafe { hkl_mem_free(copy data); }
+        unsafe { hkl_c_string_free(copy name); }
+        return seen;
+    }
+
+    private bool is_directory_name(copy ptr<uint8> name) {
+        ptr<uint8> directory = unsafe { fs_opendir(copy name); };
+        if (directory as int) == 0 {
+            return false;
+        }
+        unsafe {
+            fs_closedir(copy directory);
+        }
+        return true;
+    }
+}
+
+// `ask_about` fills in `data` with what the system knows about a name, as
+// `system_name` makes it, and says whether it could: the bits that say what it is at
+// `mode_place` (two bytes), the size at `size_place` and the time of the last change
+// at `changed_place`, 8 bytes each.
+when macos {
+    // `stat`; `lstat` does not follow a link.
+    private const int mode_place = 4;
+    private const int size_place = 96;
+    private const int changed_place = 48;
+
+    private bool ask_about(copy ptr<uint8> name, copy bool follow, copy ptr<uint8> data) {
+        mut int32 result = 0;
+        if follow {
+            result = unsafe { fs_stat(copy name, copy data); };
+        } else {
+            result = unsafe { fs_lstat(copy name, copy data); };
+        }
+        return result == 0;
+    }
+}
+
+when linux {
+    // `statx`.
+    private const int mode_place = 28;
+    private const int size_place = 40;
+    private const int changed_place = 112;
+
+    private bool ask_about(copy ptr<uint8> name, copy bool follow, copy ptr<uint8> data) {
+        // -100 is "from the current directory", 256 "do not follow a link", 2047 "the
+        // usual facts". Its number is 332 on x64 and 291 on arm64; the wrong one
+        // answers 38, "no such call".
+        int how = if follow { 0; } else { 256; };
+        mut int result = unsafe { fs_syscall(332, -100, copy name, copy how, 2047, copy data); };
+        if result != 0 && last_errno() == 38 {
+            result = unsafe { fs_syscall(291, -100, copy name, copy how, 2047, copy data); };
+        }
+        return result == 0;
+    }
 }
 
 // ----- directories -----
@@ -906,7 +931,15 @@ private void push_entry(borrow List<DirectoryEntry> entries, ref str directory, 
 // directory.
 public List<DirectoryEntry>! list_entries(ref str path) {
     mut List<DirectoryEntry> entries = new List<DirectoryEntry>();
-    if on_windows() {
+    read_entries(ref path, borrow entries)?;
+    (borrow entries).sort();
+    return entries;
+}
+
+// Adds what the system lists in the directory at `path` to `entries`. Fails with
+// `Error::NotFound` if there is no such directory.
+when windows {
+    private void! read_entries(ref str path, borrow List<DirectoryEntry> entries) {
         // An entry as the C library of Windows fills it in: the bits of
         // `fs_attributes` at byte 0, the name from byte 40 on: 260 numbers of 16 bits.
         ptr<uint8> entry = unsafe { hkl_mem_alloc(600); };
@@ -936,22 +969,24 @@ public List<DirectoryEntry>! list_entries(ref str path) {
             fs_find_close(copy search);
         }
         unsafe { hkl_mem_free(copy entry); }
-    } else {
+        return;
+    }
+} else {
+    private void! read_entries(ref str path, borrow List<DirectoryEntry> entries) {
         ptr<uint8> name = system_name(ref path);
         ptr<uint8> directory = unsafe { fs_opendir(copy name); };
         unsafe { hkl_c_string_free(copy name); }
         if (directory as int) == 0 {
             return Error::NotFound;
         }
-        // Where the name starts in an entry; the byte before it says what the entry
-        // is: 4 a directory, 8 a file, 10 a link, 0 "not known, ask".
-        int offset = if on_macos() { 21; } else { 19; };
         while true {
             ptr<uint8> entry = unsafe { fs_readdir(copy directory); };
             if (entry as int) == 0 {
                 break;
             }
-            int what = unsafe { entry[offset - 1] as int; };
+            // The byte before the name says what the entry is: 4 a directory, 8 a
+            // file, 10 a link, 0 "not known, ask".
+            int what = unsafe { entry[entry_name_place - 1] as int; };
             mut int hint = 4;
             if what == 4 {
                 hint = 1;
@@ -965,14 +1000,20 @@ public List<DirectoryEntry>! list_entries(ref str path) {
             if what == 0 {
                 hint = 0;
             }
-            push_entry(borrow entries, ref path, at_offset(copy entry, copy offset), copy hint);
+            push_entry(borrow entries, ref path, at_offset(copy entry, copy entry_name_place), copy hint);
         }
         unsafe {
             fs_closedir(copy directory);
         }
+        return;
     }
-    (borrow entries).sort();
-    return entries;
+}
+
+// Where the name starts in an entry that `readdir` gives.
+when macos {
+    private const int entry_name_place = 21;
+} else when linux {
+    private const int entry_name_place = 19;
 }
 
 // The names of what is in a directory, files and directories alike, sorted. Fails
@@ -1015,18 +1056,24 @@ public List<DirectoryEntry>! walk_dir(ref str path) {
 // `Error::AlreadyExists` if something has the name already.
 public void! create_dir(ref str path) {
     ptr<uint8> name = system_name(ref path);
-    mut int32 result = 0;
-    if on_windows() {
-        result = unsafe { fs_mkdir_windows(copy name); };
-    } else {
-        // 511: everyone may use it, as far as the settings of the user allow.
-        result = unsafe { fs_mkdir(copy name, 511); };
-    }
+    int32 result = make_directory(copy name);
     unsafe { hkl_c_string_free(copy name); }
     if result != 0 {
         return failure();
     }
     return;
+}
+
+// Makes the directory of a name as `system_name` makes it; 0 if it worked.
+when windows {
+    private int32 make_directory(copy ptr<uint8> name) {
+        return unsafe { fs_mkdir_windows(copy name); };
+    }
+} else {
+    private int32 make_directory(copy ptr<uint8> name) {
+        // 511: everyone may use it, as far as the settings of the user allow.
+        return unsafe { fs_mkdir(copy name, 511); };
+    }
 }
 
 // Makes a directory and every directory on the way to it that is missing. A
@@ -1115,8 +1162,16 @@ public String! current_dir() {
 // The directory of the system for files that are not kept: what `TMPDIR` names, or
 // `/tmp`; on Windows what the system says. It has no separator at its end.
 public String temp_dir() {
-    mut String path = new String("/tmp");
-    if on_windows() {
+    String path = system_temp_dir();
+    // Without the separators at its end, unless it is only a root.
+    str whole = (ref path).as_str();
+    int keep = trimmed_length(ref whole);
+    return new String(whole[0..keep]);
+}
+
+when windows {
+    private String system_temp_dir() {
+        mut String path = new String("/tmp");
         // Room for 4096 numbers of 16 bits.
         ptr<uint8> buffer = unsafe { hkl_mem_alloc(8192); };
         uint32 length = unsafe { fs_temp_windows(4096, copy buffer); };
@@ -1124,19 +1179,19 @@ public String temp_dir() {
             path = system_text(copy buffer);
         }
         unsafe { hkl_mem_free(copy buffer); }
-    } else {
+        return path;
+    }
+} else {
+    private String system_temp_dir() {
         ptr<uint8> given = unsafe { fs_getenv(str_start("TMPDIR")); };
         if (given as int) != 0 {
             String named = text_at(copy given);
             if !(ref named).is_empty() {
-                path = move named;
+                return named;
             }
         }
+        return new String("/tmp");
     }
-    // Without the separators at its end, unless it is only a root.
-    str whole = (ref path).as_str();
-    int keep = trimmed_length(ref whole);
-    return new String(whole[0..keep]);
 }
 
 // ----- paths as text -----
