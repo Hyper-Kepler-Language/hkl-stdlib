@@ -7,6 +7,8 @@
 // parameter (`<R: Reader>`, compiled for each type, calls direct) or as a value
 // (`borrow Reader`, compiled once). A `BufferedReader` reads from any reader in large
 // pieces and hands out lines; a `BufferedWriter` collects small writes into large ones.
+//
+// Texts are UTF-8, and a console shows them as such on every system; see `set_unicode`.
 
 import std::container;
 import std::list;
@@ -17,6 +19,8 @@ private extern "C" {
     when windows {
         // Whether a file of the C library turns "\r\n" into "\n" and back.
         int32 hkl_set_file_mode(copy int32 file, copy int32 translation) as "_setmode";
+        // What is typed into a console, in UTF-16.
+        int32 win_console_read(copy ptr<uint8> handle, copy ptr<uint8> units, copy uint32 count, copy ptr<uint32> got, copy ptr<uint8> control) as "ReadConsoleW";
     }
     // Bytes from a file of the system; 0 is the input. Gives how many came, 0 at the
     // end, less than 0 on failure: a `ssize_t` of C, and an `int` of C on Windows.
@@ -151,6 +155,8 @@ private Atomic input_lock = new Atomic(0);
 private Atomic input_buffer = new Atomic(0);
 private Atomic input_start = new Atomic(0);
 private Atomic input_end = new Atomic(0);
+// 1 once the program asked for the bytes of the input as they are.
+private Atomic input_plain = new Atomic(0);
 
 private void input_take_lock() {
     while !(ref input_lock).replace(0, 1) {
@@ -174,11 +180,97 @@ private int input_fill() {
         }
         (ref input_buffer).set(buffer as int);
     }
-    when windows { int32 } else { int } got = unsafe { io_read(0, copy buffer, piece_size as uint64); };
-    int count = if got > 0 { got as int; } else { 0; };
+    int count = input_piece(copy buffer);
     (ref input_start).set(0);
     (ref input_end).set(copy count);
     return count;
+}
+
+// Reads bytes of the input into room for `piece_size` of them, as the system gives them.
+private int input_bytes(copy ptr<uint8> buffer) {
+    when windows { int32 } else { int } got = unsafe { io_read(0, copy buffer, piece_size as uint64); };
+    return if got > 0 { got as int; } else { 0; };
+}
+
+when windows {
+    // How many numbers of UTF-16 are read from a console at a time.
+    private const int console_units = 4096;
+    // Room for them and for the one before them that was held.
+    private const int console_room = 4097;
+    // The last number of a piece that filled its room, if it belongs together with the
+    // one after it: the first half of a pair, or a "\r" that a "\n" may follow.
+    private Atomic input_held = new Atomic(0);
+
+    // The next piece of the input: what is typed into a console as UTF-8, all else as
+    // it is.
+    private int input_piece(copy ptr<uint8> buffer) {
+        if hkl_unicode() {
+            ptr<uint8> console = hkl_console_of(0);
+            if (console as int) != 0 {
+                return input_typed(copy console, copy buffer);
+            }
+        }
+        // What waits since the text was still Unicode comes before what follows it.
+        int held = (ref input_held).get();
+        if held != 0 {
+            (ref input_held).set(0);
+            mut uint16 unit = held as uint16;
+            return hkl_utf16_to_utf8((borrow unit) as ptr<uint16>, 1, copy buffer);
+        }
+        return input_bytes(copy buffer);
+    }
+
+    // Reads a piece, a line for most consoles, that is typed into a console. The ends
+    // of the input and of its lines are those of the C library: a Ctrl+Z at the start
+    // ends the input, one further on ends its piece, and a line ends with "\n" unless
+    // the program asked for the bytes as they are.
+    private int input_typed(copy ptr<uint8> console, copy ptr<uint8> buffer) {
+        bool plain = (ref input_plain).get() != 0;
+        mut uint16[console_room] units = [0; console_room];
+        while true {
+            mut int before = 0;
+            int held = (ref input_held).get();
+            if held != 0 {
+                (ref input_held).set(0);
+                units[0] = held as uint16;
+                before = 1;
+            }
+            mut uint32 got = 0;
+            int32 worked = unsafe { win_console_read(copy console, (borrow units[before]) as ptr<uint8>, console_units as uint32, (borrow got) as ptr<uint32>, 0 as ptr<uint8>); };
+            if worked == 0 || got == 0 || units[before] == 26 {
+                return hkl_utf16_to_utf8((borrow units) as ptr<uint16>, copy before, copy buffer);
+            }
+            int count = before + (got as int);
+            mut int kept = 0;
+            for (int i in 0..count) {
+                uint16 unit = copy units[i];
+                if !plain && unit == 13 && i + 1 < count && units[i + 1] == 10 {
+                    continue;
+                }
+                units[kept] = copy unit;
+                kept += 1;
+                if !plain && unit == 26 {
+                    break;
+                }
+            }
+            uint16 last = copy units[kept - 1];
+            bool half = last >= 55296 && last <= 56319;
+            if half || (!plain && last == 13 && (got as int) == console_units) {
+                (ref input_held).set(last as int);
+                kept -= 1;
+            }
+            // A number takes at most 3 bytes, so all of it fits in the room.
+            if kept > 0 {
+                return hkl_utf16_to_utf8((borrow units) as ptr<uint16>, copy kept, copy buffer);
+            }
+        }
+        return 0;
+    }
+} else {
+    // The next piece of the input.
+    private int input_piece(copy ptr<uint8> buffer) {
+        return input_bytes(copy buffer);
+    }
 }
 
 // The next byte of the input, with the lock held; -1 at the end.
@@ -199,6 +291,7 @@ private int input_byte() {
 // turns "\r\n" into "\n" and takes a Ctrl+Z for the end of the input; elsewhere
 // it does neither, and this does nothing.
 public void input_as_bytes() {
+    (ref input_plain).set(1);
     file_as_bytes(0);
 }
 
@@ -206,7 +299,30 @@ public void input_as_bytes() {
 // otherwise writes every "\n" as "\r\n"; elsewhere this does nothing.
 public void output_as_bytes() {
     hkl_flush();
+    hkl_set_out_plain();
     file_as_bytes(1);
+}
+
+// Whether texts go to a console, and come from it, as Unicode. They do unless the
+// program says `set_unicode(false)`.
+//
+// It matters on Windows, where a console takes bytes in a code page of its own, which
+// is seldom UTF-8. With the setting on, everything the program writes to a console,
+// to the output and to the error output, the message of a `panic` included, is handed
+// over as UTF-16, so it is shown as it is written whatever the code page is; what is
+// typed into a console is read the same way and arrives as UTF-8. A character may be
+// written in parts: it is shown once its last byte is there. Bytes that are not UTF-8
+// are shown as U+FFFD, and so is a character that is not complete when the program
+// ends. With the setting off, the bytes go to the console and come from it as they
+// are, in its code page. The code page is never changed.
+//
+// An output that is a file or a pipe gets the bytes as they are in both cases. On
+// Linux and macOS a console takes UTF-8, and the setting changes nothing.
+//
+// The setting is that of the whole program, for all its tasks. What was printed
+// before the call goes out the way it was set until then.
+public void set_unicode(copy bool on) {
+    hkl_set_unicode(copy on);
 }
 
 // Makes a file of the C library read and write its bytes as they are.
