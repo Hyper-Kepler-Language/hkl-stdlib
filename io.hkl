@@ -21,6 +21,9 @@ private extern "C" {
         int32 hkl_set_file_mode(copy int32 file, copy int32 translation) as "_setmode";
         // What is typed into a console, in UTF-16.
         int32 win_console_read(copy ptr<uint8> handle, copy ptr<uint8> units, copy uint32 count, copy ptr<uint32> got, copy ptr<uint8> control) as "ReadConsoleW";
+    } else {
+        // Whether a file of the system is a terminal: 1 if it is.
+        int32 io_is_terminal(copy int32 file) as "isatty";
     }
     // Bytes from a file of the system; 0 is the input. Gives how many came, 0 at the
     // end, less than 0 on failure: a `ssize_t` of C, and an `int` of C on Windows.
@@ -413,6 +416,41 @@ public Output standard_output() {
 
 public ErrorOutput standard_error() {
     return new ErrorOutput();
+}
+
+// Whether a file of the system is a terminal, where a person reads and types: a
+// console on Windows. A file, a pipe and `NUL` or `/dev/null` are none.
+when windows {
+    private bool file_is_terminal(copy int32 file) {
+        return (hkl_console_of(copy file) as int) != 0;
+    }
+} else {
+    private bool file_is_terminal(copy int32 file) {
+        return unsafe { io_is_terminal(copy file); } == 1;
+    }
+}
+
+extend Input {
+    // Whether the input comes from a terminal, typed by a person, rather than from a
+    // file or a pipe.
+    public bool is_terminal(ref self) {
+        return file_is_terminal(0);
+    }
+}
+
+extend Output {
+    // Whether the output goes to a terminal, where a person reads it, rather than to a
+    // file or a pipe: colors and lines that are drawn again belong only there.
+    public bool is_terminal(ref self) {
+        return file_is_terminal(1);
+    }
+}
+
+extend ErrorOutput {
+    // Whether the error output goes to a terminal rather than to a file or a pipe.
+    public bool is_terminal(ref self) {
+        return file_is_terminal(2);
+    }
 }
 
 extend Input with Reader {
